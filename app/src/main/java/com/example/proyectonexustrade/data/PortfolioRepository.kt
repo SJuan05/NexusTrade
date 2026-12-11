@@ -14,7 +14,22 @@ data class CopiedStrategy(
     val name: String,
     val isTrader: Boolean,
     val investedUsd: Double,
+    val currentValueUsd: Double,
     val symbols: String
+) {
+    val profitLoss: Double get() = currentValueUsd - investedUsd
+    val profitLossPct: Double get() = if (investedUsd > 0) (profitLoss / investedUsd) * 100.0 else 0.0
+}
+
+data class StrategyMetadata(
+    val id: String,
+    val name: String,
+    val subtitle: String,
+    val description: String,
+    val riskText: String,
+    val annualReturnPct: Double,
+    val isTrader: Boolean,
+    val allocations: List<Pair<String, Double>>
 )
 
 object PortfolioRepository {
@@ -28,6 +43,69 @@ object PortfolioRepository {
     val assets = mutableStateListOf<Asset>()
     val copiedStrategies = mutableStateListOf<CopiedStrategy>()
 
+    val strategyCatalog: Map<String, StrategyMetadata> = mapOf(
+        "t_alex" to StrategyMetadata(
+            id = "t_alex",
+            name = "Álex Morales",
+            subtitle = "Cripto Macro",
+            description = "Estrategia enfocada en los ciclos de liquidez de Bitcoin y Ethereum con gestión activa de volatilidad.",
+            riskText = "Riesgo 6/10",
+            annualReturnPct = 48.6,
+            isTrader = true,
+            allocations = listOf("BTC" to 0.6, "ETH" to 0.4)
+        ),
+        "t_marta" to StrategyMetadata(
+            id = "t_marta",
+            name = "Marta Vega",
+            subtitle = "Tech e IA",
+            description = "Inversión concentrada en líderes de semiconductores, inteligencia artificial y hardware de consumo.",
+            riskText = "Riesgo 4/10",
+            annualReturnPct = 34.2,
+            isTrader = true,
+            allocations = listOf("NVDA" to 0.5, "AAPL" to 0.5)
+        ),
+        "t_carlos" to StrategyMetadata(
+            id = "t_carlos",
+            name = "Carlos Ruiz",
+            subtitle = "Altcoins Top",
+            description = "Cartera dinámica orientada a redes Layer-1 de alto crecimiento y alta beta frente al mercado cripto.",
+            riskText = "Riesgo 8/10",
+            annualReturnPct = 61.4,
+            isTrader = true,
+            allocations = listOf("SOL" to 0.5, "XRP" to 0.3, "ADA" to 0.2)
+        ),
+        "p_crypto" to StrategyMetadata(
+            id = "p_crypto",
+            name = "Líderes Cripto",
+            subtitle = "BTC 50% • ETH 30% • SOL 20%",
+            description = "Exposición diversificada a las tres principales redes blockchain por capitalización y adopción institucional.",
+            riskText = "Medio-Alto",
+            annualReturnPct = 54.8,
+            isTrader = false,
+            allocations = listOf("BTC" to 0.5, "ETH" to 0.3, "SOL" to 0.2)
+        ),
+        "p_tech" to StrategyMetadata(
+            id = "p_tech",
+            name = "Gigantes Tech e IA",
+            subtitle = "NVDA 45% • AAPL 35% • TSLA 20%",
+            description = "Selección temática de las tecnológicas estadounidenses con mayor impacto en IA y movilidad eléctrica.",
+            riskText = "Moderado",
+            annualReturnPct = 38.5,
+            isTrader = false,
+            allocations = listOf("NVDA" to 0.45, "AAPL" to 0.35, "TSLA" to 0.2)
+        ),
+        "p_mix" to StrategyMetadata(
+            id = "p_mix",
+            name = "Equilibrio Global",
+            subtitle = "AAPL 50% • BTC 30% • ETH 20%",
+            description = "Combinación híbrida que equilibra la estabilidad de renta variable tecnológica con el potencial cripto.",
+            riskText = "Controlado",
+            annualReturnPct = 31.4,
+            isTrader = false,
+            allocations = listOf("AAPL" to 0.5, "BTC" to 0.3, "ETH" to 0.2)
+        )
+    )
+
     suspend fun loadFromSupabase(userEmail: String) {
         isSyncing = true
         try {
@@ -37,10 +115,31 @@ object PortfolioRepository {
                 val dbAssets = SupabaseRepository.fetchUserAssets(profile.id)
                 assets.clear()
                 assets.addAll(dbAssets)
+                rebuildCopiedStrategiesFromAssets()
             }
             syncLivePrices(forceRefresh = true)
         } finally {
             isSyncing = false
+        }
+    }
+
+    private fun rebuildCopiedStrategiesFromAssets() {
+        copiedStrategies.clear()
+        assets.filter { it.symbol.startsWith("COPY:") || it.symbol.startsWith("PORT:") }.forEach { asset ->
+            val isTrader = asset.symbol.startsWith("COPY:")
+            val strategyId = asset.symbol.substringAfter(":")
+            val meta = strategyCatalog[strategyId]
+            val symbolsText = meta?.allocations?.joinToString(", ") { it.first } ?: "Mix"
+            copiedStrategies.add(
+                CopiedStrategy(
+                    id = strategyId,
+                    name = asset.name,
+                    isTrader = isTrader,
+                    investedUsd = asset.amount * asset.purchasePrice,
+                    currentValueUsd = asset.totalValue,
+                    symbols = symbolsText
+                )
+            )
         }
     }
 
@@ -49,11 +148,34 @@ object PortfolioRepository {
         val liveMarket = TradingApiRepository.fetchLiveMarketData(forceRefresh = forceRefresh)
         for (i in assets.indices) {
             val currentAsset = assets[i]
-            val liveItem = liveMarket.find { it.symbol.equals(currentAsset.symbol, ignoreCase = true) }
-            if (liveItem != null && liveItem.price > 0) {
-                assets[i] = currentAsset.copy(currentPrice = liveItem.price)
+
+            if (currentAsset.symbol.startsWith("COPY:") || currentAsset.symbol.startsWith("PORT:")) {
+                val strategyId = currentAsset.symbol.substringAfter(":")
+                val weights = strategyCatalog[strategyId]?.allocations
+                if (weights != null) {
+                    var weightedChangePct = 0.0
+                    var validWeight = 0.0
+                    for ((sym, weight) in weights) {
+                        val marketItem = liveMarket.find { it.symbol.equals(sym, ignoreCase = true) }
+                        if (marketItem != null) {
+                            weightedChangePct += (marketItem.change24h / 100.0) * weight
+                            validWeight += weight
+                        }
+                    }
+                    if (validWeight > 0.0) {
+                        val normalizedChange = weightedChangePct / validWeight
+                        val updatedPrice = currentAsset.purchasePrice * (1.0 + normalizedChange)
+                        assets[i] = currentAsset.copy(currentPrice = updatedPrice)
+                    }
+                }
+            } else {
+                val liveItem = liveMarket.find { it.symbol.equals(currentAsset.symbol, ignoreCase = true) }
+                if (liveItem != null && liveItem.price > 0) {
+                    assets[i] = currentAsset.copy(currentPrice = liveItem.price)
+                }
             }
         }
+        rebuildCopiedStrategiesFromAssets()
     }
 
     suspend fun deposit(amount: Double): Boolean {
@@ -163,38 +285,72 @@ object PortfolioRepository {
         totalUsd: Double,
         allocations: List<Pair<String, Double>>
     ): Boolean {
-        if (totalUsd <= 0 || totalUsd > cashBalance) return false
+        if (totalUsd <= 0 || totalUsd > cashBalance + 0.0001) return false
 
-        val liveItems = TradingApiRepository.fetchLiveMarketData()
-        val boughtSymbols = mutableListOf<String>()
+        val cleanUsd = totalUsd.coerceAtMost(cashBalance)
+        val newBalance = (cashBalance - cleanUsd).coerceAtLeast(0.0)
+        cashBalance = newBalance
 
-        for ((marketId, weight) in allocations) {
-            val item = liveItems.find {
-                it.id.equals(marketId, ignoreCase = true) || it.symbol.equals(marketId, ignoreCase = true)
-            }
-            val partUsd = (totalUsd * weight).coerceAtMost(cashBalance)
-            if (item != null && partUsd > 0.01 && buyAsset(item, partUsd)) {
-                boughtSymbols.add(item.symbol)
-            }
+        val userId = SupabaseRepository.currentUserId
+        if (!userId.isNullOrBlank()) {
+            SupabaseRepository.updateCashBalance(userId, newBalance)
         }
 
-        if (boughtSymbols.isEmpty()) return false
+        val strategySymbol = if (isTrader) "COPY:$id" else "PORT:$id"
+        val existingIndex = assets.indexOfFirst { it.symbol == strategySymbol }
 
-        val existingIdx = copiedStrategies.indexOfFirst { it.id == id }
-        if (existingIdx >= 0) {
-            val existing = copiedStrategies[existingIdx]
-            copiedStrategies[existingIdx] = existing.copy(investedUsd = existing.investedUsd + totalUsd)
-        } else {
-            copiedStrategies.add(
-                CopiedStrategy(
-                    id = id,
-                    name = name,
-                    isTrader = isTrader,
-                    investedUsd = totalUsd,
-                    symbols = boughtSymbols.joinToString(", ")
-                )
+        if (existingIndex >= 0) {
+            val existing = assets[existingIndex]
+            val updatedAsset = existing.copy(
+                amount = existing.amount + cleanUsd,
+                purchasePrice = 1.0,
+                currentPrice = existing.currentPrice
             )
+            assets[existingIndex] = updatedAsset
+            if (!userId.isNullOrBlank()) {
+                SupabaseRepository.updateAsset(updatedAsset)
+            }
+        } else {
+            val tempAsset = Asset(
+                id = strategySymbol,
+                symbol = strategySymbol,
+                name = name,
+                amount = cleanUsd,
+                purchasePrice = 1.0,
+                currentPrice = 1.0
+            )
+            val savedAsset = if (!userId.isNullOrBlank()) {
+                SupabaseRepository.insertAsset(userId, tempAsset) ?: tempAsset
+            } else {
+                tempAsset
+            }
+            assets.add(savedAsset)
         }
+
+        rebuildCopiedStrategiesFromAssets()
+        syncLivePrices(forceRefresh = false)
+        return true
+    }
+
+    suspend fun closeStrategy(strategyId: String): Boolean {
+        val index = assets.indexOfFirst {
+            it.symbol == "COPY:$strategyId" || it.symbol == "PORT:$strategyId"
+        }
+        if (index < 0) return false
+
+        val strategyAsset = assets[index]
+        val payoutUsd = strategyAsset.totalValue.coerceAtLeast(0.0)
+        val newBalance = cashBalance + payoutUsd
+        cashBalance = newBalance
+
+        val userId = SupabaseRepository.currentUserId
+        if (!userId.isNullOrBlank()) {
+            SupabaseRepository.updateCashBalance(userId, newBalance)
+            SupabaseRepository.deleteAsset(strategyAsset.id)
+        }
+
+        assets.removeAt(index)
+        rebuildCopiedStrategiesFromAssets()
         return true
     }
 

@@ -1,22 +1,31 @@
 package com.example.proyectonexustrade.ui.screens
 
+import android.util.Patterns
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.ShowChart
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.proyectonexustrade.data.SupabaseRepository
-import com.example.proyectonexustrade.ui.theme.NexusBlue
-import com.example.proyectonexustrade.ui.theme.NexusGreen
-import com.example.proyectonexustrade.ui.theme.NexusRed
+import com.example.proyectonexustrade.ui.components.nexusTextFieldColors
+import com.example.proyectonexustrade.ui.theme.*
 import kotlinx.coroutines.launch
 
 @Composable
@@ -32,7 +41,7 @@ fun AuthScreen(onLoginSuccess: (String, Boolean) -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(NexusBackground)
             .padding(24.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -40,128 +49,146 @@ fun AuthScreen(onLoginSuccess: (String, Boolean) -> Unit) {
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            Box(
+                modifier = Modifier
+                    .size(62.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Brush.linearGradient(listOf(NexusGreen, NexusBlue))),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.ShowChart, contentDescription = null, tint = NexusBackground, modifier = Modifier.size(32.dp))
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
             Text(
-                text = "Bienvenido de nuevo",
-                style = MaterialTheme.typography.headlineLarge,
-                fontWeight = FontWeight.ExtraBold,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "Ingresa a tu portafolio y gestiona tus recursos con precisión.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = if (isLoginMode) "Bienvenido a NexusTrade" else "Crea tu cuenta",
+                fontSize = 26.sp,
+                fontWeight = FontWeight.Bold,
+                color = NexusTextPrimary,
                 textAlign = TextAlign.Center
             )
-            Spacer(modifier = Modifier.height(32.dp))
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Gestiona tu portafolio e invierte en tiempo real.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = NexusTextSecondary,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(26.dp))
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp))
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .background(NexusSurfaceVariant, RoundedCornerShape(14.dp))
+                    .padding(4.dp)
             ) {
-                AuthTabButton(
-                    text = "Iniciar Sesión",
-                    selected = isLoginMode,
-                    modifier = Modifier.weight(1f),
-                    onClick = { isLoginMode = true; errorMessage = "" }
-                )
-                AuthTabButton(
-                    text = "Crear Cuenta",
-                    selected = !isLoginMode,
-                    modifier = Modifier.weight(1f),
-                    onClick = { isLoginMode = false; errorMessage = "" }
-                )
+                AuthTabButton("Iniciar Sesión", isLoginMode, Modifier.weight(1f)) { isLoginMode = true; errorMessage = "" }
+                AuthTabButton("Crear Cuenta", !isLoginMode, Modifier.weight(1f)) { isLoginMode = false; errorMessage = "" }
             }
 
-            Spacer(modifier = Modifier.height(32.dp))
+            Spacer(modifier = Modifier.height(20.dp))
 
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Text("CORREO O USUARIO", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = email,
-                    onValueChange = { email = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = NexusGreen,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.surfaceVariant,
-                        focusedContainerColor = MaterialTheme.colorScheme.surface,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surface
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                border = BorderStroke(1.dp, NexusOutline.copy(alpha = 0.7f)),
+                colors = CardDefaults.cardColors(containerColor = NexusSurface)
+            ) {
+                Column(modifier = Modifier.padding(20.dp)) {
+                    Text("CORREO ELECTRÓNICO", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, color = NexusTextSecondary)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = email,
+                        onValueChange = { if (it.length <= 100) { email = it.replace(" ", ""); errorMessage = "" } },
+                        placeholder = { Text("ejemplo@correo.com", color = NexusTextSecondary) },
+                        leadingIcon = { Icon(Icons.Default.Email, contentDescription = null, tint = NexusTextSecondary, modifier = Modifier.size(20.dp)) },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = nexusTextFieldColors(NexusGreen)
                     )
-                )
 
-                Spacer(modifier = Modifier.height(16.dp))
-
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("CONTRASEÑA", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
-                    if (isLoginMode) {
-                        Text("¿Olvidaste tu clave?", fontSize = 12.sp, color = NexusBlue, fontWeight = FontWeight.Medium)
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("CONTRASEÑA", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, color = NexusTextSecondary)
+                        Text("${password.length}/64", fontSize = 11.sp, color = NexusTextSecondary)
                     }
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it },
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = NexusGreen,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.surfaceVariant,
-                        focusedContainerColor = MaterialTheme.colorScheme.surface,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surface
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { if (it.length <= 64) { password = it.replace(" ", ""); errorMessage = "" } },
+                        placeholder = { Text("Mínimo 6 caracteres", color = NexusTextSecondary) },
+                        leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null, tint = NexusTextSecondary, modifier = Modifier.size(20.dp)) },
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = nexusTextFieldColors(NexusGreen)
                     )
-                )
+                }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
             if (errorMessage.isNotEmpty()) {
-                Text(text = errorMessage, color = NexusRed, style = MaterialTheme.typography.bodySmall)
-                Spacer(modifier = Modifier.height(12.dp))
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = NexusRed.copy(alpha = 0.12f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = errorMessage,
+                        color = NexusRed,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.height(14.dp))
             }
 
             Button(
                 onClick = {
-                    if (email.isNotBlank() && password.length >= 6) {
-                        isLoading = true
-                        errorMessage = ""
-                        coroutineScope.launch {
-                            val result = if (isLoginMode) {
-                                SupabaseRepository.signIn(email, password)
-                            } else {
-                                SupabaseRepository.signUp(email, password)
-                            }
-                            isLoading = false
-                            if (result.isSuccess) {
-                                onLoginSuccess(email, !isLoginMode)
-                            } else {
-                                errorMessage = result.exceptionOrNull()?.localizedMessage ?: "Fallo de autenticación"
+                    val cleanEmail = email.trim()
+                    when {
+                        !Patterns.EMAIL_ADDRESS.matcher(cleanEmail).matches() ->
+                            errorMessage = "Introduce un correo electrónico válido."
+                        password.length < 6 ->
+                            errorMessage = "La contraseña debe tener al menos 6 caracteres."
+                        else -> {
+                            isLoading = true
+                            errorMessage = ""
+                            coroutineScope.launch {
+                                val result = if (isLoginMode) {
+                                    SupabaseRepository.signIn(cleanEmail, password)
+                                } else {
+                                    SupabaseRepository.signUp(cleanEmail, password)
+                                }
+                                isLoading = false
+                                if (result.isSuccess) {
+                                    onLoginSuccess(cleanEmail, !isLoginMode)
+                                } else {
+                                    errorMessage = result.exceptionOrNull()?.localizedMessage ?: "Fallo de autenticación"
+                                }
                             }
                         }
-                    } else {
-                        errorMessage = "Introduce un correo válido y una contraseña (mínimo 6 caracteres)."
                     }
                 },
-                modifier = Modifier.fillMaxWidth().height(56.dp),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = NexusGreen),
+                modifier = Modifier.fillMaxWidth().height(54.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = NexusGreen, contentColor = NexusBackground),
                 enabled = !isLoading
             ) {
                 if (isLoading) {
-                    CircularProgressIndicator(modifier = Modifier.size(24.dp), color = Color.Black)
+                    CircularProgressIndicator(modifier = Modifier.size(22.dp), color = NexusBackground)
                 } else {
                     Text(
-                        text = if (isLoginMode) "Entrar a tu Portafolio →" else "Crear Cuenta",
+                        text = if (isLoginMode) "Entrar a tu Portafolio" else "Crear Cuenta",
                         fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp,
-                        color = Color.Black
+                        fontSize = 16.sp
                     )
                 }
             }
@@ -170,22 +197,17 @@ fun AuthScreen(onLoginSuccess: (String, Boolean) -> Unit) {
 }
 
 @Composable
-private fun AuthTabButton(
-    text: String,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
+private fun AuthTabButton(text: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Button(
         onClick = onClick,
         modifier = modifier.height(40.dp),
         colors = ButtonDefaults.buttonColors(
-            containerColor = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
-            contentColor = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+            containerColor = if (selected) NexusSurface else Color.Transparent,
+            contentColor = if (selected) NexusTextPrimary else NexusTextSecondary
         ),
         shape = RoundedCornerShape(10.dp),
         elevation = ButtonDefaults.buttonElevation(if (selected) 2.dp else 0.dp)
     ) {
-        Text(text)
+        Text(text, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
     }
 }

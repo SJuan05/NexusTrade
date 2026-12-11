@@ -75,7 +75,23 @@ class MainActivity : ComponentActivity() {
                                         },
                                         onNavigateToTrade = {
                                             navController.navigate(Screen.Trade.createRoute())
+                                        },
+                                        onStrategyClick = { strategyId ->
+                                            navController.navigate(Screen.StrategyDetail.createRoute(strategyId))
+                                        },
+                                        onAssetClick = { assetId ->
+                                            navController.navigate(Screen.MarketDetail.createRoute(assetId))
                                         }
+                                    )
+                                }
+                                composable(
+                                    route = Screen.StrategyDetail.route,
+                                    arguments = listOf(navArgument("strategyId") { type = NavType.StringType })
+                                ) { backStackEntry ->
+                                    val strategyId = backStackEntry.arguments?.getString("strategyId").orEmpty()
+                                    StrategyDetailScreen(
+                                        strategyId = strategyId,
+                                        onBack = { navController.popBackStack() }
                                     )
                                 }
                                 composable(

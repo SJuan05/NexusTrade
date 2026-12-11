@@ -13,8 +13,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.TrendingDown
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
+import androidx.compose.material.icons.filled.AttachMoney
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -35,6 +35,8 @@ import com.example.proyectonexustrade.data.PortfolioRepository
 import com.example.proyectonexustrade.data.api.Candle
 import com.example.proyectonexustrade.data.api.TradingApiRepository
 import com.example.proyectonexustrade.model.MarketItem
+import com.example.proyectonexustrade.ui.components.InputValidator
+import com.example.proyectonexustrade.ui.components.nexusTextFieldColors
 import com.example.proyectonexustrade.ui.theme.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -65,194 +67,129 @@ fun MarketDetailScreen(
     val coroutineScope = rememberCoroutineScope()
     val cashBalance = PortfolioRepository.cashBalance
 
-    fun sanitizeDecimal(raw: String): String {
-        val normalized = raw.replace(',', '.')
-        var dotSeen = false
-        return buildString {
-            for (ch in normalized) {
-                if (ch.isDigit()) {
-                    append(ch)
-                } else if (ch == '.' && !dotSeen) {
-                    dotSeen = true
-                    append(ch)
-                }
-            }
-        }
-    }
-
-    fun formatUnits(units: Double): String {
-        return String.format(Locale.US, "%.6f", units).trimEnd('0').trimEnd('.')
-    }
-
     fun onUsdChanged(raw: String) {
-        val clean = sanitizeDecimal(raw)
+        val clean = InputValidator.sanitizeUsd(raw)
         usdInput = clean
         errorMessage = ""
-
         val usd = clean.toDoubleOrNull()
-        unitsInput = if (usd != null && usd > 0 && currentPrice > 0) {
-            formatUnits(usd / currentPrice)
-        } else {
-            ""
-        }
+        unitsInput = if (usd != null && usd > 0 && currentPrice > 0) InputValidator.formatUnits(usd / currentPrice) else ""
     }
 
     fun onUnitsChanged(raw: String) {
-        val clean = sanitizeDecimal(raw)
+        val clean = InputValidator.sanitizeDecimal(raw, maxDecimals = 6)
         unitsInput = clean
         errorMessage = ""
-
         val units = clean.toDoubleOrNull()
-        usdInput = if (units != null && units > 0 && currentPrice > 0) {
-            String.format(Locale.US, "%.2f", units * currentPrice)
-        } else {
-            ""
-        }
+        usdInput = if (units != null && units > 0 && currentPrice > 0) String.format(Locale.US, "%.2f", units * currentPrice) else ""
     }
 
-    suspend fun refreshAssetData(forceRefresh: Boolean = false) {
-        if (forceRefresh) {
-            TradingApiRepository.fetchLiveMarketData(forceRefresh = true)
+    suspend fun resolveMarketItem(targetId: String): MarketItem? {
+        // 1. Si viene un UUID desde PortfolioScreen, traducirlo al símbolo del activo
+        val portfolioAsset = PortfolioRepository.assets.find { it.id.equals(targetId, ignoreCase = true) }
+        val lookupKey = portfolioAsset?.symbol ?: targetId
+
+        // 2. Buscar primero en la lista viva/cacheada (instantáneo y resistente a rate limits)
+        val cachedList = TradingApiRepository.fetchLiveMarketData()
+        val fromList = cachedList.find {
+            it.id.equals(lookupKey, ignoreCase = true) || it.symbol.equals(lookupKey, ignoreCase = true)
         }
-        val item = TradingApiRepository.fetchAssetDetails(itemId)
-        if (item != null) {
-            marketItem = item
-            currentPrice = item.price
-            if (usdInput.isNotBlank()) {
-                onUsdChanged(usdInput)
-            }
-        }
+        if (fromList != null) return fromList
+
+        // 3. Intentar consulta directa por detalle
+        return TradingApiRepository.fetchAssetDetails(lookupKey)
     }
 
     LaunchedEffect(itemId) {
         isLoading = true
-        refreshAssetData(forceRefresh = false)
+        val initial = resolveMarketItem(itemId)
+        if (initial != null) {
+            marketItem = initial
+            currentPrice = initial.price
+        }
         isLoading = false
-    }
 
-    LaunchedEffect(selectedTimeframe, marketItem?.id) {
-        if (marketItem != null) {
-            val days = when (selectedTimeframe) {
-                "1D" -> 1
-                "1W" -> 7
-                "1M" -> 30
-                else -> 90
+        while (true) {
+            delay(15_000)
+            TradingApiRepository.fetchLiveMarketData(forceRefresh = true)
+            val updated = resolveMarketItem(itemId)
+            if (updated != null) {
+                marketItem = updated
+                currentPrice = updated.price
+                if (usdInput.isNotBlank()) onUsdChanged(usdInput)
             }
-            candles = TradingApiRepository.fetchAssetOHLC(itemId, days)
+            PortfolioRepository.syncLivePrices(forceRefresh = false)
         }
     }
 
+    LaunchedEffect(selectedTimeframe, marketItem?.id) {
+        val resolvedId = marketItem?.id ?: return@LaunchedEffect
+        val days = when (selectedTimeframe) { "1D" -> 1; "1W" -> 7; "1M" -> 30; else -> 90 }
+        candles = TradingApiRepository.fetchAssetOHLC(resolvedId, days)
+    }
+
     val touchedCandle = remember(touchX, canvasWidth, candles) {
-        if (touchX <= 0f || canvasWidth <= 0f || candles.isEmpty()) {
-            null
-        } else {
-            val candleWidth = canvasWidth / (candles.size * 1.5f)
-            val spacing = candleWidth * 0.5f
-            val index = (touchX / (candleWidth + spacing)).toInt().coerceIn(0, candles.lastIndex)
-            candles[index]
+        if (touchX <= 0f || canvasWidth <= 0f || candles.isEmpty()) null
+        else {
+            val w = canvasWidth / (candles.size * 1.5f)
+            candles[(touchX / (w * 1.5f)).toInt().coerceIn(0, candles.lastIndex)]
         }
     }
 
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = NexusBackground,
         topBar = {
             TopAppBar(
                 title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Box(
                             modifier = Modifier
-                                .size(34.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(12.dp))
                                 .background(Brush.linearGradient(listOf(NexusGreen, NexusBlue))),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = marketItem?.symbol?.take(2) ?: "--",
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 13.sp,
-                                color = NexusBackground
-                            )
+                            Text(marketItem?.symbol?.take(2) ?: "--", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = NexusBackground)
                         }
                         Column {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = marketItem?.name ?: "Cargando...",
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 18.sp
-                                )
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(marketItem?.name ?: "Activo", fontWeight = FontWeight.Bold, fontSize = 18.sp)
                                 marketItem?.let {
-                                    Surface(
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = NexusSurfaceVariant
-                                    ) {
-                                        Text(
-                                            text = it.symbol,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = NexusBlue
-                                        )
+                                    Surface(shape = RoundedCornerShape(6.dp), color = NexusSurfaceVariant) {
+                                        Text(it.symbol, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = NexusBlue)
                                     }
                                 }
                             }
-                            Text(
-                                text = "Mercado en vivo • CoinGecko",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Text("En tiempo real • CoinGecko", fontSize = 12.sp, color = NexusGreen)
                         }
                     }
                 },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = {
-                            coroutineScope.launch {
-                                refreshAssetData(forceRefresh = true)
-                            }
-                        }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = "Actualizar precio",
-                            tint = MaterialTheme.colorScheme.onBackground
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    titleContentColor = MaterialTheme.colorScheme.onBackground
-                )
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver") } },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = NexusBackground, titleContentColor = NexusTextPrimary)
             )
         }
     ) { innerPadding ->
         if (isLoading) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-                contentAlignment = Alignment.Center
-            ) {
+            Box(modifier = Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = NexusBlue)
             }
             return@Scaffold
         }
 
-        val currentItem = marketItem ?: return@Scaffold
+        val currentItem = marketItem
+        if (currentItem == null) {
+            Box(modifier = Modifier.fillMaxSize().padding(innerPadding).padding(24.dp), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("No se pudieron cargar los datos de este activo.", color = NexusTextSecondary, textAlign = TextAlign.Center)
+                    Button(onClick = onBack, colors = ButtonDefaults.buttonColors(containerColor = NexusBlue)) {
+                        Text("Volver", color = Color.White)
+                    }
+                }
+            }
+            return@Scaffold
+        }
+
         val ownedUnits = PortfolioRepository.getOwnedUnits(currentItem.symbol)
-        val ownedValueUsd = ownedUnits * currentPrice
-        val change24h = currentItem.change24h
-        val isUp = change24h >= 0
+        val isUp = currentItem.change24h >= 0
         val changeColor = if (isUp) NexusGreen else NexusRed
         val accentColor = if (isBuyMode) NexusGreen else NexusBlue
 
@@ -261,22 +198,21 @@ fun MarketDetailScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
             contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp)
         ) {
-            // 1. Tarjeta Principal de Cotización
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(24.dp),
-                    border = BorderStroke(1.dp, NexusOutline),
+                    shape = RoundedCornerShape(22.dp),
+                    border = BorderStroke(1.dp, NexusOutline.copy(alpha = 0.7f)),
                     colors = CardDefaults.cardColors(containerColor = Color.Transparent)
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(Brush.linearGradient(listOf(NexusSurfaceVariant, NexusSurface)))
-                            .padding(22.dp)
+                            .padding(20.dp)
                     ) {
                         Column {
                             Row(
@@ -285,17 +221,13 @@ fun MarketDetailScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "COTIZACIÓN ACTUAL (${currentItem.symbol})",
+                                    text = "COTIZACIÓN EN VIVO (${currentItem.symbol})",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    letterSpacing = 1.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    letterSpacing = 0.8.sp,
+                                    color = NexusTextSecondary
                                 )
-
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = changeColor.copy(alpha = 0.15f)
-                                ) {
+                                Surface(shape = RoundedCornerShape(8.dp), color = changeColor.copy(alpha = 0.15f)) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -308,7 +240,7 @@ fun MarketDetailScreen(
                                             modifier = Modifier.size(14.dp)
                                         )
                                         Text(
-                                            text = "${if (isUp) "+" else ""}${String.format(Locale.getDefault(), "%.2f", change24h)}% Hoy",
+                                            text = "${if (isUp) "+" else ""}${String.format(Locale.getDefault(), "%.2f", currentItem.change24h)}% Hoy",
                                             color = changeColor,
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 12.sp
@@ -321,13 +253,13 @@ fun MarketDetailScreen(
 
                             Text(
                                 text = "$${String.format(Locale.getDefault(), "%,.2f", currentPrice)}",
-                                fontSize = 36.sp,
+                                fontSize = 34.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = MaterialTheme.colorScheme.onBackground
+                                color = NexusTextPrimary
                             )
 
-                            Spacer(modifier = Modifier.height(16.dp))
-                            HorizontalDivider(color = NexusOutline.copy(alpha = 0.6f))
+                            Spacer(modifier = Modifier.height(14.dp))
+                            HorizontalDivider(color = NexusOutline.copy(alpha = 0.5f))
                             Spacer(modifier = Modifier.height(14.dp))
 
                             Row(
@@ -335,25 +267,17 @@ fun MarketDetailScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Column {
-                                    Text(
-                                        text = "Tu posición en ${currentItem.symbol}",
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                    Text("Tu posición en ${currentItem.symbol}", fontSize = 11.sp, color = NexusTextSecondary)
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
-                                        text = "${formatUnits(ownedUnits)} ${currentItem.symbol} ($${String.format(Locale.getDefault(), "%,.2f", ownedValueUsd)})",
+                                        text = "${InputValidator.formatUnits(ownedUnits)} ${currentItem.symbol} ($${String.format(Locale.getDefault(), "%,.2f", ownedUnits * currentPrice)})",
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = NexusBlue
                                     )
                                 }
                                 Column(horizontalAlignment = Alignment.End) {
-                                    Text(
-                                        text = "Saldo disponible",
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                    Text("Saldo disponible", fontSize = 11.sp, color = NexusTextSecondary)
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
                                         text = "$${String.format(Locale.getDefault(), "%,.2f", cashBalance)}",
@@ -368,39 +292,30 @@ fun MarketDetailScreen(
                 }
             }
 
-            // 2. Gráfico de Velas Japonesas
             item {
                 Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(280.dp),
-                    shape = RoundedCornerShape(24.dp),
-                    border = BorderStroke(1.dp, NexusOutline),
+                    modifier = Modifier.fillMaxWidth().height(275.dp),
+                    shape = RoundedCornerShape(22.dp),
+                    border = BorderStroke(1.dp, NexusOutline.copy(alpha = 0.7f)),
                     colors = CardDefaults.cardColors(containerColor = NexusSurface)
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(16.dp)
-                    ) {
+                    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Gráfico de Mercado", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            Text("Gráfico de Mercado", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = NexusTextPrimary)
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 listOf("1D", "1W", "1M", "3M").forEach { tf ->
                                     Surface(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .clickable { selectedTimeframe = tf },
-                                        color = if (selectedTimeframe == tf) NexusBlue.copy(alpha = 0.2f) else NexusSurfaceVariant
+                                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { selectedTimeframe = tf },
+                                        color = if (selectedTimeframe == tf) NexusBlue.copy(alpha = 0.2f) else NexusBackground
                                     ) {
                                         Text(
                                             text = tf,
                                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                                            color = if (selectedTimeframe == tf) NexusBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            color = if (selectedTimeframe == tf) NexusBlue else NexusTextSecondary,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold
                                         )
@@ -416,71 +331,40 @@ fun MarketDetailScreen(
                                 CircularProgressIndicator(color = NexusBlue, modifier = Modifier.size(24.dp))
                             }
                         } else {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(1f)
-                            ) {
+                            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                                 val gridColor = NexusOutline.copy(alpha = 0.4f)
                                 Canvas(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .pointerInput(Unit) {
-                                            detectDragGestures(
-                                                onDragStart = { touchX = it.x },
-                                                onDrag = { change, _ -> touchX = change.position.x },
-                                                onDragEnd = { touchX = -1f },
-                                                onDragCancel = { touchX = -1f }
-                                            )
-                                        }
+                                    modifier = Modifier.fillMaxSize().pointerInput(Unit) {
+                                        detectDragGestures(
+                                            onDragStart = { touchX = it.x },
+                                            onDrag = { change, _ -> touchX = change.position.x },
+                                            onDragEnd = { touchX = -1f },
+                                            onDragCancel = { touchX = -1f }
+                                        )
+                                    }
                                 ) {
                                     canvasWidth = size.width
                                     val minVal = candles.minOf { it.low } * 0.99f
                                     val maxVal = candles.maxOf { it.high } * 1.01f
                                     val range = (maxVal - minVal).coerceAtLeast(0.01f)
-                                    val chartHeight = size.height
-
-                                    fun yCoord(value: Float) = chartHeight - ((value - minVal) / range) * chartHeight
+                                    fun yCoord(v: Float) = size.height - ((v - minVal) / range) * size.height
 
                                     for (i in 1..4) {
-                                        val y = chartHeight * (i / 5f)
-                                        drawLine(
-                                            color = gridColor,
-                                            start = Offset(0f, y),
-                                            end = Offset(size.width, y),
-                                            strokeWidth = 1f
-                                        )
+                                        val y = size.height * (i / 5f)
+                                        drawLine(gridColor, Offset(0f, y), Offset(size.width, y), 1f)
                                     }
 
-                                    val candleWidth = size.width / (candles.size * 1.5f)
-                                    val spacing = candleWidth * 0.5f
-
+                                    val candleW = size.width / (candles.size * 1.5f)
+                                    val spacing = candleW * 0.5f
                                     candles.forEachIndexed { index, candle ->
-                                        val x = index * (candleWidth + spacing) + spacing
-                                        val isGreen = candle.close >= candle.open
-                                        val color = if (isGreen) NexusGreen else NexusRed
-
-                                        drawLine(
-                                            color = color,
-                                            start = Offset(x + candleWidth / 2, yCoord(candle.high)),
-                                            end = Offset(x + candleWidth / 2, yCoord(candle.low)),
-                                            strokeWidth = 2f
-                                        )
+                                        val x = index * (candleW + spacing) + spacing
+                                        val color = if (candle.close >= candle.open) NexusGreen else NexusRed
+                                        drawLine(color, Offset(x + candleW / 2, yCoord(candle.high)), Offset(x + candleW / 2, yCoord(candle.low)), 2f)
                                         val topY = yCoord(maxOf(candle.open, candle.close))
                                         val bottomY = yCoord(minOf(candle.open, candle.close))
-                                        drawRect(
-                                            color = color,
-                                            topLeft = Offset(x, topY),
-                                            size = Size(candleWidth, maxOf(bottomY - topY, 2f))
-                                        )
-
+                                        drawRect(color, Offset(x, topY), Size(candleW, maxOf(bottomY - topY, 2f)))
                                         if (touchedCandle == candle) {
-                                            drawLine(
-                                                color = Color.White.copy(alpha = 0.5f),
-                                                start = Offset(x + candleWidth / 2, 0f),
-                                                end = Offset(x + candleWidth / 2, size.height),
-                                                strokeWidth = 1f
-                                            )
+                                            drawLine(Color.White.copy(alpha = 0.5f), Offset(x + candleW / 2, 0f), Offset(x + candleW / 2, size.height), 1f)
                                         }
                                     }
                                 }
@@ -489,14 +373,12 @@ fun MarketDetailScreen(
                                     Surface(
                                         color = NexusBackground.copy(alpha = 0.92f),
                                         shape = RoundedCornerShape(10.dp),
-                                        border = BorderStroke(1.dp, NexusOutline),
-                                        modifier = Modifier
-                                            .align(Alignment.TopStart)
-                                            .padding(4.dp)
+                                        border = BorderStroke(1.dp, NexusOutline.copy(alpha = 0.7f)),
+                                        modifier = Modifier.align(Alignment.TopStart).padding(4.dp)
                                     ) {
                                         Column(modifier = Modifier.padding(8.dp)) {
-                                            Text("Apertura: $${String.format(Locale.getDefault(), "%,.2f", candle.open)}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                            Text("Cierre: $${String.format(Locale.getDefault(), "%,.2f", candle.close)}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Text("Apertura: $${String.format(Locale.getDefault(), "%,.2f", candle.open)}", fontSize = 10.sp, color = NexusTextSecondary)
+                                            Text("Cierre: $${String.format(Locale.getDefault(), "%,.2f", candle.close)}", fontSize = 10.sp, color = NexusTextSecondary)
                                             Text("Máx: $${String.format(Locale.getDefault(), "%,.2f", candle.high)}", fontSize = 10.sp, color = NexusGreen)
                                             Text("Mín: $${String.format(Locale.getDefault(), "%,.2f", candle.low)}", fontSize = 10.sp, color = NexusRed)
                                         }
@@ -508,64 +390,32 @@ fun MarketDetailScreen(
                 }
             }
 
-            // 3. Panel Directo de Operativa para esta moneda
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(24.dp),
-                    border = BorderStroke(1.dp, NexusOutline),
+                    shape = RoundedCornerShape(20.dp),
+                    border = BorderStroke(1.dp, NexusOutline.copy(alpha = 0.7f)),
                     colors = CardDefaults.cardColors(containerColor = NexusSurface)
                 ) {
-                    Column(
-                        modifier = Modifier.padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Text(
-                            text = "Operar con ${currentItem.name}",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
+                    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Text("Operar con ${currentItem.name}", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = NexusTextPrimary)
 
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(NexusSurfaceVariant, RoundedCornerShape(12.dp))
-                                .padding(4.dp)
-                        ) {
-                            DetailTradeTab(
-                                text = "COMPRAR ${currentItem.symbol}",
-                                selected = isBuyMode,
-                                activeColor = NexusGreen,
-                                activeTextColor = NexusBackground,
-                                modifier = Modifier.weight(1f),
-                                onClick = { isBuyMode = true; errorMessage = "" }
-                            )
-                            DetailTradeTab(
-                                text = "VENDER ${currentItem.symbol}",
-                                selected = !isBuyMode,
-                                activeColor = NexusBlue,
-                                activeTextColor = Color.White,
-                                modifier = Modifier.weight(1f),
-                                onClick = { isBuyMode = false; errorMessage = "" }
-                            )
+                        Row(modifier = Modifier.fillMaxWidth().background(NexusSurfaceVariant, RoundedCornerShape(14.dp)).padding(4.dp)) {
+                            DetailTradeTab("COMPRAR ${currentItem.symbol}", isBuyMode, NexusGreen, NexusBackground, Modifier.weight(1f)) { isBuyMode = true; errorMessage = "" }
+                            DetailTradeTab("VENDER ${currentItem.symbol}", !isBuyMode, NexusBlue, Color.White, Modifier.weight(1f)) { isBuyMode = false; errorMessage = "" }
                         }
 
                         OutlinedTextField(
                             value = usdInput,
-                            onValueChange = { onUsdChanged(it) },
-                            label = { Text("Importe en USD ($)") },
+                            onValueChange = ::onUsdChanged,
+                            label = { Text("Importe en USD") },
                             placeholder = { Text("0.00") },
+                            leadingIcon = { Icon(Icons.Default.AttachMoney, contentDescription = null, tint = accentColor, modifier = Modifier.size(20.dp)) },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = accentColor,
-                                unfocusedBorderColor = NexusOutline,
-                                focusedContainerColor = NexusBackground,
-                                unfocusedContainerColor = NexusBackground
-                            )
+                            shape = RoundedCornerShape(12.dp),
+                            colors = nexusTextFieldColors(accentColor)
                         )
 
                         Row(
@@ -573,61 +423,43 @@ fun MarketDetailScreen(
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.SwapVert, contentDescription = null, tint = NexusBlue, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.SwapVert, null, tint = NexusBlue, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "1 ${currentItem.symbol} = $${String.format(Locale.getDefault(), "%,.2f", currentPrice)}",
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Text("1 ${currentItem.symbol} = $${String.format(Locale.getDefault(), "%,.2f", currentPrice)}", fontSize = 12.sp, color = NexusTextSecondary)
                         }
 
                         OutlinedTextField(
                             value = unitsInput,
-                            onValueChange = { onUnitsChanged(it) },
+                            onValueChange = ::onUnitsChanged,
                             label = { Text("Cantidad de ${currentItem.symbol}") },
                             placeholder = { Text("0.0000") },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = accentColor,
-                                unfocusedBorderColor = NexusOutline,
-                                focusedContainerColor = NexusBackground,
-                                unfocusedContainerColor = NexusBackground
-                            )
+                            shape = RoundedCornerShape(12.dp),
+                            colors = nexusTextFieldColors(accentColor)
                         )
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             val presets = if (isBuyMode) listOf("50", "100", "250", "MAX") else listOf("25%", "50%", "75%", "MAX")
                             presets.forEach { option ->
                                 Surface(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable {
-                                            if (isBuyMode) {
-                                                val amount = if (option == "MAX") cashBalance else option.toDouble()
-                                                onUsdChanged(String.format(Locale.US, "%.2f", amount))
-                                            } else {
-                                                val pct = when (option) {
-                                                    "25%" -> 0.25
-                                                    "50%" -> 0.50
-                                                    "75%" -> 0.75
-                                                    else -> 1.0
-                                                }
-                                                onUnitsChanged(formatUnits(ownedUnits * pct))
-                                            }
-                                        },
-                                    color = NexusSurfaceVariant
+                                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable {
+                                        if (isBuyMode) {
+                                            val amount = if (option == "MAX") cashBalance else option.toDouble()
+                                            onUsdChanged(String.format(Locale.US, "%.2f", amount))
+                                        } else {
+                                            val pct = when (option) { "25%" -> 0.25; "50%" -> 0.50; "75%" -> 0.75; else -> 1.0 }
+                                            onUnitsChanged(InputValidator.formatUnits(ownedUnits * pct))
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, accentColor.copy(alpha = 0.35f)),
+                                    color = NexusBackground
                                 ) {
                                     Text(
                                         text = if (isBuyMode && option != "MAX") "$$option" else option,
-                                        modifier = Modifier.padding(vertical = 10.dp),
+                                        modifier = Modifier.padding(vertical = 9.dp),
                                         textAlign = TextAlign.Center,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
@@ -638,64 +470,37 @@ fun MarketDetailScreen(
                         }
 
                         if (errorMessage.isNotEmpty()) {
-                            Text(
-                                text = errorMessage,
-                                color = NexusRed,
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.Medium
-                            )
+                            Surface(shape = RoundedCornerShape(10.dp), color = NexusRed.copy(alpha = 0.12f), modifier = Modifier.fillMaxWidth()) {
+                                Text(errorMessage, color = NexusRed, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(10.dp))
+                            }
                         }
 
                         Button(
                             onClick = {
                                 val usd = usdInput.toDoubleOrNull() ?: 0.0
                                 val units = unitsInput.toDoubleOrNull() ?: 0.0
-
-                                if (usd <= 0 || units <= 0) {
-                                    errorMessage = "Introduce un importe en USD o una cantidad válida."
+                                if (usd < 1.0 || units <= 0.0) {
+                                    errorMessage = "La orden mínima es de $1.00 USD."
                                     return@Button
                                 }
-
                                 coroutineScope.launch {
-                                    if (isBuyMode) {
-                                        val ok = PortfolioRepository.buyAsset(currentItem, usd)
-                                        if (ok) {
-                                            orderSuccess = true
-                                            delay(1500)
-                                            orderSuccess = false
-                                            usdInput = ""
-                                            unitsInput = ""
-                                        } else {
-                                            errorMessage = "Saldo insuficiente. Deposita fondos desde tu Portafolio."
-                                        }
+                                    val ok = if (isBuyMode) PortfolioRepository.buyAsset(currentItem, usd) else PortfolioRepository.sellAsset(currentItem, units)
+                                    if (ok) {
+                                        orderSuccess = true
+                                        delay(1500)
+                                        orderSuccess = false
+                                        usdInput = ""
+                                        unitsInput = ""
                                     } else {
-                                        val ok = PortfolioRepository.sellAsset(currentItem, units)
-                                        if (ok) {
-                                            orderSuccess = true
-                                            delay(1500)
-                                            orderSuccess = false
-                                            usdInput = ""
-                                            unitsInput = ""
-                                        } else {
-                                            errorMessage = "No tienes suficientes ${currentItem.symbol} en tu cartera."
-                                        }
+                                        errorMessage = if (isBuyMode) "Saldo insuficiente en tu Portafolio." else "No tienes suficientes ${currentItem.symbol}."
                                     }
                                 }
                             },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(54.dp),
+                            modifier = Modifier.fillMaxWidth().height(54.dp),
                             shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = accentColor,
-                                contentColor = if (isBuyMode) NexusBackground else Color.White
-                            )
+                            colors = ButtonDefaults.buttonColors(containerColor = accentColor, contentColor = if (isBuyMode) NexusBackground else Color.White)
                         ) {
-                            Text(
-                                text = if (isBuyMode) "Invertir en ${currentItem.symbol}" else "Vender ${currentItem.symbol}",
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 16.sp
-                            )
+                            Text(if (isBuyMode) "Invertir en ${currentItem.symbol}" else "Vender ${currentItem.symbol}", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                         }
                     }
                 }
@@ -706,48 +511,28 @@ fun MarketDetailScreen(
     if (orderSuccess) {
         val confirmColor = if (isBuyMode) NexusGreen else NexusBlue
         AlertDialog(
-            onDismissRequest = { },
+            onDismissRequest = {},
             containerColor = NexusSurface,
             shape = RoundedCornerShape(20.dp),
             text = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = confirmColor, modifier = Modifier.size(64.dp))
-                    Text("¡Orden Confirmada!", fontWeight = FontWeight.Bold, fontSize = 20.sp, color = confirmColor)
-                    Text(
-                        text = "${if (isBuyMode) "Compraste" else "Vendiste"} $unitsInput ${marketItem?.symbol.orEmpty()} por $$usdInput",
-                        textAlign = TextAlign.Center,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Column(modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.Default.CheckCircle, null, tint = confirmColor, modifier = Modifier.size(60.dp))
+                    Text("¡Orden Confirmada!", fontWeight = FontWeight.Bold, fontSize = 19.sp, color = confirmColor)
+                    Text("${if (isBuyMode) "Compraste" else "Vendiste"} $unitsInput ${marketItem?.symbol.orEmpty()} por $$usdInput", textAlign = TextAlign.Center, color = NexusTextSecondary)
                 }
             },
-            confirmButton = { }
+            confirmButton = {}
         )
     }
 }
 
 @Composable
-private fun DetailTradeTab(
-    text: String,
-    selected: Boolean,
-    activeColor: Color,
-    activeTextColor: Color,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
+private fun DetailTradeTab(text: String, selected: Boolean, activeColor: Color, activeTextColor: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Button(
         onClick = onClick,
         modifier = modifier.height(40.dp),
         shape = RoundedCornerShape(10.dp),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = if (selected) activeColor else Color.Transparent,
-            contentColor = if (selected) activeTextColor else MaterialTheme.colorScheme.onSurfaceVariant
-        ),
+        colors = ButtonDefaults.buttonColors(containerColor = if (selected) activeColor else Color.Transparent, contentColor = if (selected) activeTextColor else NexusTextSecondary),
         elevation = ButtonDefaults.buttonElevation(0.dp)
     ) {
         Text(text, fontWeight = FontWeight.Bold, fontSize = 12.sp)

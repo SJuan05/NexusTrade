@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AttachMoney
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Verified
@@ -27,6 +28,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.proyectonexustrade.data.PortfolioRepository
+import com.example.proyectonexustrade.ui.components.InputValidator
+import com.example.proyectonexustrade.ui.components.nexusTextFieldColors
 import com.example.proyectonexustrade.ui.theme.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -71,13 +74,13 @@ fun DiscoverScreen() {
     }
 
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = NexusBackground,
         topBar = {
             TopAppBar(
                 title = {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Box(
-                            modifier = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp))
+                            modifier = Modifier.size(38.dp).clip(RoundedCornerShape(12.dp))
                                 .background(Brush.linearGradient(listOf(NexusGreen, NexusBlue))),
                             contentAlignment = Alignment.Center
                         ) {
@@ -89,45 +92,35 @@ fun DiscoverScreen() {
                         }
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    titleContentColor = MaterialTheme.colorScheme.onBackground
-                )
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = NexusBackground, titleContentColor = NexusTextPrimary)
             )
         }
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(innerPadding).padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
             contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)
         ) {
             item {
-                Text("Traders Destacados", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("TRADERS DESTACADOS", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, color = NexusTextSecondary)
             }
 
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(traders, key = { it.id }) { trader ->
                         val isCopied = PortfolioRepository.copiedStrategies.any { it.id == trader.id }
-                        TraderCard(trader = trader, isCopied = isCopied) {
-                            amountInput = ""
-                            errorMsg = ""
-                            selectedOption = trader
-                        }
+                        TraderCard(trader, isCopied) { amountInput = ""; errorMsg = ""; selectedOption = trader }
                     }
                 }
             }
 
             item {
-                Text("Carteras Temáticas", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Spacer(modifier = Modifier.height(4.dp))
+                Text("CARTERAS TEMÁTICAS", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, color = NexusTextSecondary)
             }
 
             items(portfolios, key = { it.id }) { portfolio ->
-                ThemePortfolioCard(portfolio = portfolio) {
-                    amountInput = ""
-                    errorMsg = ""
-                    selectedOption = portfolio
-                }
+                ThemePortfolioCard(portfolio) { amountInput = ""; errorMsg = ""; selectedOption = portfolio }
             }
         }
     }
@@ -137,39 +130,35 @@ fun DiscoverScreen() {
             onDismissRequest = { if (!isLoading) selectedOption = null },
             containerColor = NexusSurface,
             shape = RoundedCornerShape(20.dp),
-            title = {
-                Text(if (option.isTrader) "Copiar a ${option.title}" else option.title, fontWeight = FontWeight.Bold)
-            },
+            title = { Text(if (option.isTrader) "Copiar a ${option.title}" else option.title, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        text = "Saldo disponible: $${String.format(Locale.getDefault(), "%,.2f", cashBalance)}",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = NexusGreen
-                    )
+                    Text("Saldo disponible: $${String.format(Locale.getDefault(), "%,.2f", cashBalance)}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = NexusGreen)
                     OutlinedTextField(
                         value = amountInput,
-                        onValueChange = { amountInput = it.filter { c -> c.isDigit() || c == '.' }; errorMsg = "" },
-                        label = { Text("Importe a invertir ($ USD)") },
+                        onValueChange = { amountInput = InputValidator.sanitizeUsd(it); errorMsg = "" },
+                        label = { Text("Importe a invertir (USD)") },
+                        placeholder = { Text("Mínimo $10.00") },
+                        leadingIcon = { Icon(Icons.Default.AttachMoney, contentDescription = null, tint = NexusGreen, modifier = Modifier.size(20.dp)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(12.dp),
+                        colors = nexusTextFieldColors(NexusGreen)
                     )
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("50", "100", "250", "500").forEach { preset ->
                             Surface(
                                 modifier = Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable { amountInput = preset; errorMsg = "" },
-                                color = NexusSurfaceVariant
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, NexusGreen.copy(alpha = 0.35f)),
+                                color = NexusBackground
                             ) {
                                 Text("$$preset", modifier = Modifier.padding(vertical = 8.dp), textAlign = TextAlign.Center, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = NexusGreen)
                             }
                         }
                     }
-                    if (errorMsg.isNotEmpty()) {
-                        Text(errorMsg, color = NexusRed, fontSize = 12.sp)
-                    }
+                    if (errorMsg.isNotEmpty()) Text(errorMsg, color = NexusRed, fontSize = 12.sp)
                 }
             },
             confirmButton = {
@@ -177,18 +166,12 @@ fun DiscoverScreen() {
                     onClick = {
                         val usd = amountInput.toDoubleOrNull() ?: 0.0
                         when {
-                            usd <= 0 -> errorMsg = "Introduce un importe válido."
+                            usd < 10.0 -> errorMsg = "La inversión mínima es de $10.00 USD."
                             usd > cashBalance -> errorMsg = "Saldo insuficiente en tu portafolio."
                             else -> {
                                 isLoading = true
                                 coroutineScope.launch {
-                                    val ok = PortfolioRepository.investInStrategy(
-                                        id = option.id,
-                                        name = option.title,
-                                        isTrader = option.isTrader,
-                                        totalUsd = usd,
-                                        allocations = option.allocations
-                                    )
+                                    val ok = PortfolioRepository.investInStrategy(option.id, option.title, option.isTrader, usd, option.allocations)
                                     isLoading = false
                                     if (ok) {
                                         selectedOption = null
@@ -210,9 +193,7 @@ fun DiscoverScreen() {
                 }
             },
             dismissButton = {
-                TextButton(onClick = { if (!isLoading) selectedOption = null }) {
-                    Text("Cancelar", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+                TextButton(onClick = { if (!isLoading) selectedOption = null }) { Text("Cancelar", color = NexusTextSecondary) }
             }
         )
     }
@@ -226,10 +207,10 @@ fun DiscoverScreen() {
                 Column(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Icon(Icons.Default.CheckCircle, contentDescription = null, tint = NexusGreen, modifier = Modifier.size(54.dp))
                     Text("¡Listo en tu Portafolio!", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = NexusGreen)
-                    Text(msg, textAlign = TextAlign.Center, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(msg, textAlign = TextAlign.Center, fontSize = 13.sp, color = NexusTextSecondary)
                 }
             },
-            confirmButton = { }
+            confirmButton = {}
         )
     }
 }
@@ -237,46 +218,38 @@ fun DiscoverScreen() {
 @Composable
 private fun TraderCard(trader: StrategyOption, isCopied: Boolean, onClick: () -> Unit) {
     Card(
-        modifier = Modifier.width(205.dp),
+        modifier = Modifier.width(210.dp),
         shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(1.dp, if (isCopied) NexusBlue else NexusOutline),
+        border = BorderStroke(1.dp, if (isCopied) NexusBlue else NexusOutline.copy(alpha = 0.7f)),
         colors = CardDefaults.cardColors(containerColor = NexusSurface)
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(
-                    modifier = Modifier.size(40.dp).clip(CircleShape).background(NexusBlue.copy(alpha = 0.2f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(trader.title.take(2).uppercase(), fontWeight = FontWeight.Bold, color = NexusBlue)
+                Box(modifier = Modifier.size(42.dp).clip(CircleShape).background(NexusBlue.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
+                    Text(trader.title.take(2).uppercase(), fontWeight = FontWeight.Bold, color = NexusBlue, fontSize = 14.sp)
                 }
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(trader.title, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
+                        Text(trader.title, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, color = NexusTextPrimary)
                         Icon(Icons.Default.Verified, contentDescription = null, tint = NexusBlue, modifier = Modifier.size(14.dp))
                     }
-                    Text(trader.subtitle, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(trader.subtitle, fontSize = 12.sp, color = NexusTextSecondary)
                 }
             }
-
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("+${trader.returnPct}% 1A", color = NexusGreen, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
-                Text(trader.riskText, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Surface(shape = RoundedCornerShape(6.dp), color = NexusBackground) {
+                    Text(trader.riskText, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp), fontSize = 11.sp, color = NexusTextSecondary)
+                }
             }
-
             OutlinedButton(
                 onClick = onClick,
                 modifier = Modifier.fillMaxWidth().height(38.dp),
                 shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, if (isCopied) NexusBlue else NexusOutline),
+                border = BorderStroke(1.dp, if (isCopied) NexusBlue else NexusGreen.copy(alpha = 0.5f)),
                 colors = ButtonDefaults.outlinedButtonColors(containerColor = if (isCopied) NexusBlue else Color.Transparent)
             ) {
-                Text(
-                    text = if (isCopied) "Copiando • Añadir" else "Copiar",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
-                    color = if (isCopied) Color.White else NexusGreen
-                )
+                Text(if (isCopied) "Copiando • Añadir" else "Copiar Trader", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = if (isCopied) Color.White else NexusGreen)
             }
         }
     }
@@ -286,24 +259,26 @@ private fun TraderCard(trader: StrategyOption, isCopied: Boolean, onClick: () ->
 private fun ThemePortfolioCard(portfolio: StrategyOption, onClick: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(1.dp, NexusOutline),
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, NexusOutline.copy(alpha = 0.7f)),
         colors = CardDefaults.cardColors(containerColor = NexusSurface)
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column {
-                    Text(portfolio.title, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                    Text(portfolio.subtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(portfolio.title, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = NexusTextPrimary)
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(portfolio.subtitle, fontSize = 12.sp, color = NexusTextSecondary)
                 }
-                Text("+${portfolio.returnPct}%", color = NexusGreen, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+                Surface(shape = RoundedCornerShape(8.dp), color = NexusGreen.copy(alpha = 0.14f)) {
+                    Text("+${portfolio.returnPct}%", modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp), color = NexusGreen, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                }
             }
-
             OutlinedButton(
                 onClick = onClick,
-                modifier = Modifier.fillMaxWidth().height(42.dp),
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, NexusOutline),
+                modifier = Modifier.fillMaxWidth().height(40.dp),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, NexusGreen.copy(alpha = 0.5f)),
                 colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.Transparent)
             ) {
                 Text("Invertir en ${portfolio.title}", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = NexusGreen)

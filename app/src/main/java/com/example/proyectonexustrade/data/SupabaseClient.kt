@@ -324,4 +324,44 @@ object SupabaseRepository {
             false
         }
     }
+
+    suspend fun insertTransaction(
+        userId: String,
+        symbol: String,
+        type: String,
+        amount: Double,
+        priceAtExecution: Double
+    ): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val body = JSONObject().apply {
+                put("user_id", userId)
+                put("symbol", symbol)
+                put("type", type)
+                put("amount", amount)
+                put("price_at_execution", priceAtExecution)
+            }
+            val res = sendRequest(
+                endpoint = "/rest/v1/transactions",
+                method = "POST",
+                jsonBody = body
+            )
+            res.code in 200..299
+        } catch (e: Exception) {
+            Log.e(TAG, "Error guardando transacción en Supabase", e)
+            false
+        }
+    }
+
+    suspend fun fetchUserTransactions(userId: String): List<JSONObject> = withContext(Dispatchers.IO) {
+        try {
+            val response = sendRequest("/rest/v1/transactions?user_id=eq.$userId&select=*", "GET")
+            if (response.code in 200..299) {
+                val jsonArray = JSONArray(response.body)
+                return@withContext List(jsonArray.length()) { i -> jsonArray.getJSONObject(i) }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error obteniendo transacciones de Supabase", e)
+        }
+        emptyList()
+    }
 }
