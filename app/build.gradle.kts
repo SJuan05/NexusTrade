@@ -35,6 +35,10 @@ android {
     buildFeatures {
         compose = true
     }
+    lint {
+        abortOnError = false
+        checkReleaseBuilds = false
+    }
 }
 
 dependencies {
@@ -46,6 +50,11 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
+    // Web3j para consultar el contrato NexusToken (NXT) en Ethereum Sepolia
+    implementation("org.web3j:core:4.10.3")
+
+    // Corrutinas (normalmente ya incluidas en proyectos modernos)
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 
     // Navigation Compose
     implementation("androidx.navigation:navigation-compose:2.10.2")

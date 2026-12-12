@@ -364,4 +364,54 @@ object SupabaseRepository {
         }
         emptyList()
     }
+
+    // =========================================================================
+    // MÉTODOS WEB3 / METAMASK PARA NEXUSTOKEN (NXT)
+    // =========================================================================
+
+    suspend fun fetchLinkedWallet(userId: String): String? = withContext(Dispatchers.IO) {
+        try {
+            val response = sendRequest("/rest/v1/user_wallets?user_id=eq.$userId&select=wallet_address", "GET")
+            if (response.code in 200..299) {
+                val array = JSONArray(response.body)
+                if (array.length() > 0) {
+                    return@withContext array.getJSONObject(0).optString("wallet_address").takeIf { it.isNotBlank() }
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error leyendo wallet vinculada", e)
+        }
+        null
+    }
+
+    suspend fun saveLinkedWallet(userId: String, walletAddress: String): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val patchBody = JSONObject().apply {
+                put("wallet_address", walletAddress)
+            }
+            val patchRes = sendRequest(
+                endpoint = "/rest/v1/user_wallets?user_id=eq.$userId",
+                method = "PATCH",
+                jsonBody = patchBody,
+                preferReturn = true
+            )
+            if (patchRes.code in 200..299 && JSONArray(patchRes.body).length() > 0) {
+                return@withContext true
+            }
+
+            val insertBody = JSONObject().apply {
+                put("user_id", userId)
+                put("wallet_address", walletAddress)
+            }
+            val postRes = sendRequest(
+                endpoint = "/rest/v1/user_wallets",
+                method = "POST",
+                jsonBody = insertBody
+            )
+            postRes.code in 200..299
+        } catch (e: Exception) {
+            Log.e(TAG, "Error guardando wallet vinculada", e)
+            false
+        }
+    }
 }

@@ -5,9 +5,11 @@ import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.example.proyectonexustrade.blockchain.NxtConfig
 import com.example.proyectonexustrade.data.api.TradingApiRepository
 import com.example.proyectonexustrade.model.Asset
 import com.example.proyectonexustrade.model.MarketItem
+import java.util.Locale
 
 data class CopiedStrategy(
     val id: String,
@@ -42,6 +44,12 @@ object PortfolioRepository {
 
     val assets = mutableStateListOf<Asset>()
     val copiedStrategies = mutableStateListOf<CopiedStrategy>()
+
+    val isVipActive: Boolean
+        get() = assets.any { it.symbol == NxtConfig.VIP_BADGE_SYMBOL }
+
+    val currentNxtExchangeRate: Double
+        get() = if (isVipActive) NxtConfig.VIP_EXCHANGE_RATE_USD else NxtConfig.BASE_EXCHANGE_RATE_USD
 
     val strategyCatalog: Map<String, StrategyMetadata> = mapOf(
         "t_alex" to StrategyMetadata(
@@ -115,12 +123,198 @@ object PortfolioRepository {
                 val dbAssets = SupabaseRepository.fetchUserAssets(profile.id)
                 assets.clear()
                 assets.addAll(dbAssets)
+
+                val hasNxt = assets.any { it.symbol.equals(NxtConfig.TOKEN_SYMBOL, ignoreCase = true) }
+                if (!hasNxt) {
+                    grantDirectNxt(NxtConfig.WELCOME_BONUS_NXT)
+                }
+
                 rebuildCopiedStrategiesFromAssets()
             }
             syncLivePrices(forceRefresh = true)
         } finally {
             isSyncing = false
         }
+    }
+
+    /**
+     * Calcula y entrega NXT proporcional al volumen en USD operado (1 NXT por cada $100 USD, x1.5 si es VIP)
+     */
+    suspend fun rewardNxtForVolume(usdVolume: Double) {
+        if (usdVolume <= 0.0) return
+        val baseNxt = usdVolume / NxtConfig.USD_VOLUME_PER_NXT
+        val finalNxt = if (isVipActive) baseNxt * NxtConfig.VIP_REWARD_MULTIPLIER else baseNxt
+        if (finalNxt > 0.0001) {
+            grantDirectNxt(finalNxt)
+        }
+    }
+
+    private suspend fun grantDirectNxt(nxtAmount: Double) {
+        if (nxtAmount <= 0.0) return
+        val userId = SupabaseRepository.currentUserId
+        val rate = currentNxtExchangeRate
+        val existingIndex = assets.indexOfFirst { it.symbol.equals(NxtConfig.TOKEN_SYMBOL, ignoreCase = true) }
+
+        if (existingIndex >= 0) {
+            val existing = assets[existingIndex]
+            val updated = existing.copy(
+                amount = existing.amount + nxtAmount,
+                currentPrice = rate
+            )
+            assets[existingIndex] = updated
+            if (!userId.isNullOrBlank()) {
+                SupabaseRepository.updateAsset(updated)
+            }
+        } else {
+            val tempNxt = Asset(
+                id = "nxt_token",
+                symbol = NxtConfig.TOKEN_SYMBOL,
+                name = NxtConfig.TOKEN_NAME,
+                amount = nxtAmount,
+                purchasePrice = rate,
+                currentPrice = rate
+            )
+            val savedNxt = if (!userId.isNullOrBlank()) {
+                SupabaseRepository.insertAsset(userId, tempNxt) ?: tempNxt
+            } else {
+                tempNxt
+            }
+            assets.add(savedNxt)
+        }
+    }
+
+    /**
+     * Convierte NXT a efectivo USD (para invertir en otros activos o retirarlo en Fondos)
+     */
+    suspend fun redeemNxtForCash(nxtToRedeem: Double): Result<Double> {
+        if (nxtToRedeem <= 0.0) return Result.failure(Exception("Cantidad inválida"))
+
+        val nxtIndex = assets.indexOfFirst { it.symbol.equals(NxtConfig.TOKEN_SYMBOL, ignoreCase = true) }
+        if (nxtIndex < 0) return Result.failure(Exception("No tienes tokens NXT disponibles"))
+
+        val currentNxtAsset = assets[nxtIndex]
+        if (nxtToRedeem > currentNxtAsset.amount + 0.0001) {
+            return Result.failure(Exception("Saldo NXT insuficiente"))
+        }
+
+        val actualNxt = nxtToRedeem.coerceAtMost(currentNxtAsset.amount)
+        val rate = currentNxtExchangeRate
+        val usdGained = actualNxt * rate
+        val userId = SupabaseRepository.currentUserId
+
+        val remainingNxt = (currentNxtAsset.amount - actualNxt).coerceAtLeast(0.0)
+        val updatedNxtAsset = currentNxtAsset.copy(
+            amount = remainingNxt,
+            currentPrice = rate
+        )
+        assets[nxtIndex] = updatedNxtAsset
+        if (!userId.isNullOrBlank()) {
+            SupabaseRepository.updateAsset(updatedNxtAsset)
+        }
+
+        val newCashBalance = cashBalance + usdGained
+        cashBalance = newCashBalance
+        if (!userId.isNullOrBlank()) {
+            SupabaseRepository.updateCashBalance(userId, newCashBalance)
+            SupabaseRepository.insertTransaction(
+                userId = userId,
+                symbol = NxtConfig.TOKEN_SYMBOL,
+                type = "REDEEM_NXT",
+                amount = actualNxt,
+                priceAtExecution = rate
+            )
+        }
+
+        return Result.success(usdGained)
+    }
+
+    /**
+     * Compra NXT directamente usando saldo USD disponible (permite alcanzar antes los 100 NXT para el Pase VIP)
+     */
+    suspend fun buyNxtWithCash(usdToSpend: Double): Result<Double> {
+        if (usdToSpend <= 0.0) return Result.failure(Exception("Importe inválido"))
+        if (usdToSpend > cashBalance + 0.0001) {
+            return Result.failure(Exception("Efectivo USD insuficiente"))
+        }
+
+        val cleanUsd = usdToSpend.coerceAtMost(cashBalance)
+        val nxtPurchased = cleanUsd / NxtConfig.BASE_EXCHANGE_RATE_USD
+        val newCashBalance = (cashBalance - cleanUsd).coerceAtLeast(0.0)
+        cashBalance = newCashBalance
+
+        val userId = SupabaseRepository.currentUserId
+        if (!userId.isNullOrBlank()) {
+            SupabaseRepository.updateCashBalance(userId, newCashBalance)
+            SupabaseRepository.insertTransaction(
+                userId = userId,
+                symbol = NxtConfig.TOKEN_SYMBOL,
+                type = "BUY_NXT",
+                amount = nxtPurchased,
+                priceAtExecution = NxtConfig.BASE_EXCHANGE_RATE_USD
+            )
+        }
+
+        grantDirectNxt(nxtPurchased)
+        return Result.success(nxtPurchased)
+    }
+
+    /**
+     * Gasta 100 NXT para activar el Pase VIP permanente y sus 3 ventajas
+     */
+    suspend fun activateVipPassWithNxt(): Result<String> {
+        if (isVipActive) {
+            return Result.failure(Exception("Ya tienes el Pase VIP activo"))
+        }
+
+        val nxtIndex = assets.indexOfFirst { it.symbol.equals(NxtConfig.TOKEN_SYMBOL, ignoreCase = true) }
+        if (nxtIndex < 0) {
+            return Result.failure(Exception("Necesitas ${NxtConfig.VIP_PASS_COST_NXT.toInt()} NXT para activar el Pase VIP"))
+        }
+
+        val currentNxtAsset = assets[nxtIndex]
+        if (currentNxtAsset.amount < NxtConfig.VIP_PASS_COST_NXT - 0.0001) {
+            val missing = NxtConfig.VIP_PASS_COST_NXT - currentNxtAsset.amount
+            return Result.failure(Exception("Te faltan ${String.format(Locale.getDefault(), "%.1f", missing)} NXT para el Pase VIP"))
+        }
+
+        val userId = SupabaseRepository.currentUserId
+
+        val remainingNxt = (currentNxtAsset.amount - NxtConfig.VIP_PASS_COST_NXT).coerceAtLeast(0.0)
+        val updatedNxtAsset = currentNxtAsset.copy(
+            amount = remainingNxt,
+            currentPrice = NxtConfig.VIP_EXCHANGE_RATE_USD
+        )
+        assets[nxtIndex] = updatedNxtAsset
+        if (!userId.isNullOrBlank()) {
+            SupabaseRepository.updateAsset(updatedNxtAsset)
+        }
+
+        val vipBadgeAsset = Asset(
+            id = "vip_nxt_pass",
+            symbol = NxtConfig.VIP_BADGE_SYMBOL,
+            name = "Membresía VIP NexusTrade",
+            amount = 1.0,
+            purchasePrice = 0.0,
+            currentPrice = 0.0
+        )
+        val savedBadge = if (!userId.isNullOrBlank()) {
+            SupabaseRepository.insertAsset(userId, vipBadgeAsset) ?: vipBadgeAsset
+        } else {
+            vipBadgeAsset
+        }
+        assets.add(savedBadge)
+
+        if (!userId.isNullOrBlank()) {
+            SupabaseRepository.insertTransaction(
+                userId = userId,
+                symbol = NxtConfig.TOKEN_SYMBOL,
+                type = "VIP_PASS",
+                amount = NxtConfig.VIP_PASS_COST_NXT,
+                priceAtExecution = NxtConfig.BASE_EXCHANGE_RATE_USD
+            )
+        }
+
+        return Result.success("¡Pase VIP desbloqueado! Ventajas activas en toda tu cuenta.")
     }
 
     private fun rebuildCopiedStrategiesFromAssets() {
@@ -149,7 +343,11 @@ object PortfolioRepository {
         for (i in assets.indices) {
             val currentAsset = assets[i]
 
-            if (currentAsset.symbol.startsWith("COPY:") || currentAsset.symbol.startsWith("PORT:")) {
+            if (currentAsset.symbol.equals(NxtConfig.TOKEN_SYMBOL, ignoreCase = true)) {
+                assets[i] = currentAsset.copy(currentPrice = currentNxtExchangeRate)
+            } else if (currentAsset.symbol == NxtConfig.VIP_BADGE_SYMBOL) {
+                assets[i] = currentAsset.copy(currentPrice = 0.0)
+            } else if (currentAsset.symbol.startsWith("COPY:") || currentAsset.symbol.startsWith("PORT:")) {
                 val strategyId = currentAsset.symbol.substringAfter(":")
                 val weights = strategyCatalog[strategyId]?.allocations
                 if (weights != null) {
@@ -240,6 +438,12 @@ object PortfolioRepository {
             }
             assets.add(savedAsset)
         }
+
+        // Recompensa proporcional: 1 NXT por cada $100 USD operados (1.5 NXT si es VIP)
+        if (!item.symbol.equals(NxtConfig.TOKEN_SYMBOL, ignoreCase = true)) {
+            rewardNxtForVolume(usdAmount)
+        }
+
         return true
     }
 
@@ -251,7 +455,8 @@ object PortfolioRepository {
         if (unitsToSell > existing.amount + 0.000001) return false
 
         val actualUnits = unitsToSell.coerceAtMost(existing.amount)
-        val newBalance = cashBalance + (actualUnits * item.price)
+        val soldUsdVolume = actualUnits * item.price
+        val newBalance = cashBalance + soldUsdVolume
         cashBalance = newBalance
 
         val userId = SupabaseRepository.currentUserId
@@ -275,6 +480,12 @@ object PortfolioRepository {
                 SupabaseRepository.updateAsset(updatedAsset)
             }
         }
+
+        // Recompensa proporcional al volumen vendido en USD
+        if (!item.symbol.equals(NxtConfig.TOKEN_SYMBOL, ignoreCase = true)) {
+            rewardNxtForVolume(soldUsdVolume)
+        }
+
         return true
     }
 
@@ -327,6 +538,9 @@ object PortfolioRepository {
             assets.add(savedAsset)
         }
 
+        // Recompensa proporcional al capital invertido en la estrategia
+        rewardNxtForVolume(cleanUsd)
+
         rebuildCopiedStrategiesFromAssets()
         syncLivePrices(forceRefresh = false)
         return true
@@ -339,8 +553,16 @@ object PortfolioRepository {
         if (index < 0) return false
 
         val strategyAsset = assets[index]
-        val payoutUsd = strategyAsset.totalValue.coerceAtLeast(0.0)
-        val newBalance = cashBalance + payoutUsd
+        val basePayoutUsd = strategyAsset.totalValue.coerceAtLeast(0.0)
+        // Ventaja VIP: +0.5% extra sobre el retorno si la estrategia cierra en positivo
+        val vipBonusUsd = if (isVipActive && strategyAsset.profitLoss > 0.0) {
+            basePayoutUsd * NxtConfig.VIP_COPY_PROFIT_BONUS
+        } else {
+            0.0
+        }
+        val finalPayoutUsd = basePayoutUsd + vipBonusUsd
+
+        val newBalance = cashBalance + finalPayoutUsd
         cashBalance = newBalance
 
         val userId = SupabaseRepository.currentUserId

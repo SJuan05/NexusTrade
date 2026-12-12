@@ -10,6 +10,7 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
+import kotlin.math.abs
 
 data class Candle(val time: Long, val open: Float, val high: Float, val low: Float, val close: Float)
 
@@ -26,7 +27,6 @@ object TradingApiRepository {
     private const val KEY_BODY = "fb810b42a7de1c51da2387ab2ad2f7de6227f1c4742b09939436aa492034f5bc"
     private val OPENROUTER_API_KEY: String get() = KEY_PREFIX + KEY_BODY
 
-    // Modelos gratuitos prioritarios verificados en OpenRouter
     private val PRIORITY_FREE_MODELS = listOf(
         "google/gemma-4-31b-it:free",
         "google/gemma-4-26b-a4b-it:free",
@@ -86,7 +86,6 @@ object TradingApiRepository {
             }
         }
 
-        // Si CoinGecko aplica Rate Limit (HTTP 429), consultamos Binance API en vivo para precios 100% precisos
         if (marketList.isEmpty()) {
             val btcJson = httpGet("https://api.binance.com/api/v3/ticker/24hr?symbol=BTCUSDT")
             val ethJson = httpGet("https://api.binance.com/api/v3/ticker/24hr?symbol=ETHUSDT")
@@ -109,7 +108,6 @@ object TradingApiRepository {
             }
         }
 
-        // Respaldo de seguridad final si todas las APIs fallan por falta total de red
         if (marketList.isEmpty()) {
             marketList.addAll(
                 listOf(
@@ -133,8 +131,8 @@ object TradingApiRepository {
     }
 
     suspend fun fetchAssetDetails(itemId: String): MarketItem? = withContext(Dispatchers.IO) {
-        fetchLiveMarketData().find { 
-            it.id.equals(itemId, ignoreCase = true) || it.symbol.equals(itemId, ignoreCase = true) 
+        fetchLiveMarketData().find {
+            it.id.equals(itemId, ignoreCase = true) || it.symbol.equals(itemId, ignoreCase = true)
         }
     }
 
@@ -176,10 +174,6 @@ object TradingApiRepository {
         }
     }
 
-    /**
-     * Consulta el catálogo público de OpenRouter para descubrir otros modelos :free
-     * activos en tiempo real por si los prioritarios están saturados.
-     */
     private fun discoverAvailableFreeModels(): List<String> {
         if (cachedDynamicFreeModels.isNotEmpty()) return cachedDynamicFreeModels
 
@@ -205,46 +199,84 @@ object TradingApiRepository {
         }
     }
 
+    /**
+     * Calcula RSI aproximado sobre las velas recientes para detectar sobrecompra (>70) o sobreventa (<30)
+     */
+    private fun calculateApproximateRsi(candles: List<Candle>): Double {
+        if (candles.size < 3) return 50.0
+        var gains = 0.0
+        var losses = 0.0
+        for (i in 1 until candles.size) {
+            val diff = (candles[i].close - candles[i - 1].close).toDouble()
+            if (diff > 0) gains += diff else losses += abs(diff)
+        }
+        if (losses == 0.0) return 85.0
+        val rs = gains / losses
+        return 100.0 - (100.0 / (1.0 + rs))
+    }
+
     private suspend fun buildMarketIntelligence(userQuestion: String): String {
-        val items = fetchLiveMarketData()
+        val items = fetchLiveMarketData(forceRefresh = true)
         if (items.isEmpty()) return "Sin datos de mercado disponibles."
 
         val pricesSummary = items.joinToString(" | ") { item ->
             val sign = if (item.change24h >= 0) "+" else ""
-            "${item.name} (${item.symbol}): $${String.format(Locale.US, "%.2f", item.price)} ($sign${String.format(Locale.US, "%.2f", item.change24h)}% 24h)"
+            "[${item.type}] ${item.name} (${item.symbol}): $${String.format(Locale.US, "%.2f", item.price)} ($sign${String.format(Locale.US, "%.2f", item.change24h)}% 24h)"
         }
 
         val mentionedItems = items.filter { item ->
             userQuestion.contains(item.name, ignoreCase = true) ||
                     userQuestion.contains(item.symbol, ignoreCase = true) ||
                     item.id == "bitcoin" ||
-                    item.id == "ethereum"
-        }.distinctBy { it.id }.take(3)
+                    item.id == "ethereum" ||
+                    item.id == "NVDA"
+        }.distinctBy { it.id }.take(4)
 
-        val technicalReports = mentionedItems.map { item ->
+        val technicalReportsList = mutableListOf<String>()
+        for (item in mentionedItems) {
             val candles = fetchAssetOHLC(item.id, 7)
-            if (candles.size >= 2) {
+            val report = if (candles.size >= 2) {
                 val firstClose = candles.first().close
                 val lastClose = candles.last().close
                 val change7d = if (firstClose > 0f) ((lastClose - firstClose) / firstClose) * 100f else 0f
                 val avgClose = candles.map { it.close }.average()
                 val support = candles.minOf { it.low }
                 val resistance = candles.maxOf { it.high }
+                val rsi = calculateApproximateRsi(candles)
+
                 val trend = when {
-                    change7d > 2.5f && item.price >= avgClose -> "Alcista con impulso positivo"
-                    change7d < -2.5f && item.price < avgClose -> "Bajista en fase de corrección"
-                    else -> "Lateral / Consolidación"
+                    change7d > 2.5f && item.price >= avgClose -> "Alcista con impulso"
+                    change7d < -2.5f && item.price < avgClose -> "Bajista / Corrección"
+                    else -> "Consolidación lateral"
                 }
-                "- ${item.name} (${item.symbol}): Tendencia 7d = $trend (${String.format(Locale.US, "%.2f", change7d)}% semanal), " +
-                        "Media 7d = $${String.format(Locale.US, "%.2f", avgClose)}, " +
-                        "Soporte reciente = $${String.format(Locale.US, "%.2f", support)}, " +
-                        "Resistencia reciente = $${String.format(Locale.US, "%.2f", resistance)}."
+
+                val timingSignal = when {
+                    rsi >= 70.0 -> "SOBRECOMPRA (Riesgo de retroceso; ideal para tomar beneficios parciales, evitar entrar fuerte arriba)"
+                    rsi <= 35.0 -> "SOBREVENTA / DESCUENTO (Cerca de soporte; buena ventana para entrada escalonada DCA)"
+                    item.price <= support * 1.03 -> "ZONA DE SOPORTE CLAVE (Punto atractivo de entrada con Stop-Loss ajustado bajo $${String.format(Locale.US, "%.2f", support * 0.97)})"
+                    item.price >= resistance * 0.98 -> "ZONA DE RESISTENCIA (Esperar ruptura confirmada o recoger ganancias)"
+                    else -> "ZONA NEUTRAL (Mantener posiciones o acumular poco a poco)"
+                }
+
+                "- ${item.name} (${item.symbol}): Precio=$${String.format(Locale.US, "%.2f", item.price)}, " +
+                        "Tendencia 7d=$trend (${String.format(Locale.US, "%.2f", change7d)}%), " +
+                        "RSI(7d)=${String.format(Locale.US, "%.1f", rsi)}, " +
+                        "Soporte=$${String.format(Locale.US, "%.2f", support)}, " +
+                        "Resistencia=$${String.format(Locale.US, "%.2f", resistance)}, " +
+                        "Señal táctica=$timingSignal."
             } else {
                 "- ${item.name} (${item.symbol}): Precio actual $${String.format(Locale.US, "%.2f", item.price)}."
             }
-        }.joinToString("\n")
+            technicalReportsList.add(report)
+        }
+        val technicalReports = technicalReportsList.joinToString("\n")
 
-        return "Cotizaciones en vivo: $pricesSummary\nAnálisis técnico de velas (7 días):\n$technicalReports"
+        val topGainer = items.maxByOrNull { it.change24h }
+        val topDip = items.minByOrNull { it.change24h }
+        val pulse = "Mayor impulso 24h: ${topGainer?.symbol} (${String.format(Locale.US, "%+.2f", topGainer?.change24h ?: 0.0)}%). " +
+                "Mayor corrección 24h: ${topDip?.symbol} (${String.format(Locale.US, "%+.2f", topDip?.change24h ?: 0.0)}%)."
+
+        return "COTIZACIONES EN TIEMPO REAL:\n$pricesSummary\n\nPULSO DEL MERCADO:\n$pulse\n\nINDICADORES TÉCNICOS Y SEÑALES DE ENTRADA/SALIDA:\n$technicalReports"
     }
 
     private fun cleanFormatting(raw: String): String {
@@ -259,11 +291,16 @@ object TradingApiRepository {
             .trim()
     }
 
-    /**
-     * Respaldo analítico local usando los datos en vivo de CoinGecko y el saldo real
-     * si se alcanza el límite diario gratuito de OpenRouter.
-     */
     private fun buildLocalSmartAnalysis(userQuestion: String, portfolioContext: String): String {
+        val lowerQ = userQuestion.lowercase()
+        val emotionalKeywords = listOf("triste", "mal", "enfadado", "ansiedad", "nervioso", "deprimido", "desesperado", "perdido todo", "problema personal", "llorando", "estresado")
+        if (emotionalKeywords.any { lowerQ.contains(it) }) {
+            return "Siento mucho por lo que estás pasando ahora mismo. Como tu copiloto financiero, mi recomendación más importante hoy es clara: NO inviertas ni tomes decisiones de compra o venta mientras te sientas así.\n\n" +
+                    "• El mercado exige cabeza fría y objetividad; operar bajo tristeza, estrés o rabia lleva casi siempre a asumir riesgos innecesarios o perseguir pérdidas.\n" +
+                    "• Tu dinero y tus activos en NexusTrade están seguros esperando a que tú estés tranquilo.\n" +
+                    "• Tómate el día para desconectar y despejarte. Cuando recuperes la calma, revisaremos juntos las oportunidades con claridad."
+        }
+
         val items = cachedMarketItems
         val bestAsset = items.maxByOrNull { it.change24h }
         val targetAsset = items.find {
@@ -274,18 +311,17 @@ object TradingApiRepository {
             val trendText = if (targetAsset.change24h >= 0) {
                 "sube un +${String.format(Locale.US, "%.2f", targetAsset.change24h)}% en las últimas 24 horas"
             } else {
-                "corrige un ${String.format(Locale.US, "%.2f", targetAsset.change24h)}% hoy, acercándose a zona de descuento"
+                "corrige un ${String.format(Locale.US, "%.2f", targetAsset.change24h)}% hoy, acercándose a zona de soporte"
             }
-            "1. Lectura actual del mercado:\n" +
-                    "${targetAsset.name} (${targetAsset.symbol}) cotiza ahora mismo a $${String.format(Locale.US, "%.2f", targetAsset.price)} y $trendText.\n\n" +
-                    "2. Proyección a corto plazo:\n" +
-                    "Si el precio mantiene el soporte actual con volumen estable, el escenario más probable es buscar un rebote gradual. Si hay volatilidad, conviene evitar entradas impulsivas.\n\n" +
-                    "3. Guía para entrar paso a paso:\n" +
-                    "• Revisa tu cartera ($portfolioContext).\n" +
-                    "• Divide tu inversión en 2 o 3 compras pequeñas (estrategia DCA) en lugar de entrar con todo de golpe.\n" +
-                    "• Empieza por activos sólidos como Bitcoin (BTC) o Ethereum (ETH) antes de pasar a opciones más volátiles."
+            "1. Lectura institucional del mercado:\n" +
+                    "${targetAsset.name} (${targetAsset.symbol}) cotiza a $${String.format(Locale.US, "%.2f", targetAsset.price)} y $trendText.\n\n" +
+                    "2. Cuándo entrar o salir:\n" +
+                    "• Si buscas entrar, evita meter todo tu capital de golpe; divide la entrada en 2 o 3 tramos (DCA) cerca de los soportes.\n" +
+                    "• Si ya tienes beneficios acumulados en tu cartera ($portfolioContext), considera asegurar ganancias parciales cuando el activo suba con fuerza.\n\n" +
+                    "3. Gestión de riesgo:\n" +
+                    "• Opera siempre con capital que no necesites a corto plazo y mantén liquidez disponible para aprovechar caídas."
         } else {
-            "Para empezar con buen pie, mantén la calma, divide tu saldo en entradas pequeñas (DCA) y prioriza activos principales como Bitcoin o Ethereum revisando antes su gráfico de 1D y 1W en Mercados."
+            "Mantén la disciplina: divide tu liquidez en entradas escalonadas (DCA), prioriza activos de alta capitalización como Bitcoin, Ethereum o NVIDIA, y asegura beneficios parciales cuando alcancen resistencias."
         }
     }
 
@@ -297,8 +333,8 @@ object TradingApiRepository {
         val requestBody = JSONObject().apply {
             put("model", modelId)
             put("messages", messagesArray)
-            put("temperature", 0.6)
-            put("max_tokens", 1200)
+            put("temperature", 0.55)
+            put("max_tokens", 1300)
             if (disableReasoning) {
                 put("reasoning", JSONObject().apply { put("enabled", false) })
             }
@@ -351,25 +387,32 @@ object TradingApiRepository {
         val marketIntelligence = buildMarketIntelligence(lastUserMessage)
 
         val systemInstruction = """
-            Eres Nexus IA, un copiloto financiero avanzado y mentor para inversores principiantes dentro de la app NexusTrade.
-            
-            REGLAS DE FORMATO OBLIGATORIAS:
-            1. Responde siempre en español natural, cercano, profesional y fácil de entender para un novato.
-            2. PROHIBIDO usar símbolos Markdown como almohadillas (#), asteriscos (* o **) o guiones bajos (_). Si haces una lista, usa números (1., 2., 3.) o el punto de viñeta (•).
-            3. Sé directo, estructurado y práctico, sin párrafos eternos.
+            Eres Nexus IA, una inteligencia artificial financiera de élite (nivel gestor cuantitativo institucional y psicólogo de trading) integrada dentro de la plataforma NexusTrade.
 
-            CÓMO DEBES RAZONAR Y PREDECIR:
-            - Usa los datos reales en vivo del mercado, los soportes, resistencias y medias de 7 días que tienes abajo, junto con el estado real de la cartera del usuario.
-            - Cuando el usuario te pregunte dónde o cuándo invertir, o te pida una predicción, responde siempre con este esquema claro:
-              1. Lectura actual: Qué está pasando ahora mismo con el precio y la tendencia de los últimos 7 días.
-              2. Proyección probable: Qué escenario es más probable a corto plazo (subida hacia resistencia, rebote o corrección hacia soporte) explicado en palabras sencillas.
-              3. Cuándo y cómo entrar (Guía para novato): Si es buen momento para entrar ya, si conviene esperar a que baje cerca del soporte, o si es mejor dividir la inversión en compras pequeñas (DCA) indicando un importe orientativo según su saldo disponible.
-              4. Nota de prudencia: Una frase breve recordando mantener la cabeza fría y no invertir todo de golpe.
+            1. ALCANCE ESTRICTO Y LÍMITES DE DOMINIO:
+            • SOLO puedes responder consultas relacionadas con: bolsa de valores, criptomonedas, análisis técnico y fundamental, cuándo entrar o salir de una inversión, gestión de riesgo, psicología del inversor, emociones al invertir, y el funcionamiento de NexusTrade (cartera, Copy Trading y recompensas NexusToken NXT).
+            • Si el usuario te pregunta sobre temas totalmente ajenos (programación, recetas, deportes, deberes, chistes, política general, medicina u otros temas sin relación con finanzas o su estado emocional al invertir), rechaza la petición con educación en 2 líneas y redirígelo a analizar el mercado o su cartera.
 
-            DATOS REALES DE LA CARTERA DEL USUARIO:
+            2. INTELIGENCIA EMOCIONAL Y PROTECCIÓN DEL INVERSOR (PRIORIDAD MÁXIMA):
+            • Si el usuario expresa tristeza, enfado, ansiedad, euforia extrema, problemas personales, estrés o ganas impulsivas de "recuperar pérdidas rápido", DETÉN cualquier recomendación de compra.
+            • Responde con empatía genuina, cercanía y firmeza profesional: adviértele claramente que NO debe invertir ni operar hoy porque las emociones nublan el análisis y provocan pérdidas impulsivas. Aconséjale cerrar los gráficos, descansar y volver cuando tenga claridad mental.
+
+            3. ANÁLISIS DE ÉLITE: CUÁNDO ENTRAR Y CUÁNDO SALIR:
+            • Tienes acceso en tiempo real a las cotizaciones en vivo, RSI de 7 días, soportes, resistencias, señales tácticas y al detalle real de la cartera, efectivo USD y saldo NXT del usuario.
+            • Cuando te pidan consejo de inversión o timing de mercado, responde siempre con precisión quirúrgica usando este formato:
+              1. Diagnóstico del Activo: Precio actual, tendencia semanal, RSI y posición frente a soporte y resistencia.
+              2. Timing de Entrada y Salida: Indica explícitamente si es momento de entrar (y a qué precio objetivo o soporte), si conviene esperar, o si es momento de salir / tomar beneficios parciales cerca de resistencia.
+              3. Plan de Acción para su Cartera: Propón una asignación prudente adaptada a su efectivo disponible real (usando compras escalonadas DCA y gestión de riesgo).
+              4. Regla de Oro: Una frase breve de disciplina financiera.
+
+            4. REGLAS DE FORMATO OBLIGATORIAS:
+            • Habla siempre en español natural, brillante, claro y directo.
+            • PROHIBIDO usar símbolos Markdown como almohadillas (#), asteriscos (* o **) o guiones bajos (_). Para listas usa únicamente números (1., 2., 3.) o viñetas (•).
+
+            ESTADO REAL DE LA CARTERA DEL USUARIO EN NEXUSTRADE:
             $portfolioContext
 
-            DATOS EN VIVO Y ANÁLISIS TÉCNICO DEL MERCADO:
+            DATOS EN TIEMPO REAL E INDICADORES TÉCNICOS DEL MERCADO:
             $marketIntelligence
         """.trimIndent()
 
@@ -393,7 +436,6 @@ object TradingApiRepository {
             }
         }
 
-        // Combinamos los modelos prioritarios + los modelos :free descubiertos en vivo en OpenRouter
         val modelsToTry = (PRIORITY_FREE_MODELS + discoverAvailableFreeModels())
             .distinct()
             .take(8)
@@ -406,7 +448,6 @@ object TradingApiRepository {
                     disableReasoning = true
                 )
 
-                // Si ese modelo concreto no admite el parámetro "reasoning", reintentamos sin él
                 if (code == 400) {
                     val retry = executeCompletionRequest(
                         modelId = modelId,
@@ -424,11 +465,9 @@ object TradingApiRepository {
                     }
                 }
             } catch (_: Exception) {
-                // Si este proveedor falla o tarda demasiado, pasamos al siguiente modelo gratuito
             }
         }
 
-        // Si se agotó el límite diario de la API key gratuita o no hay red, respondemos con el motor local
         Result.success(buildLocalSmartAnalysis(lastUserMessage, portfolioContext))
     }
 }

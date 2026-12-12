@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.proyectonexustrade.blockchain.NxtConfig
 import com.example.proyectonexustrade.data.PortfolioRepository
 import com.example.proyectonexustrade.data.api.TradingApiRepository
 import com.example.proyectonexustrade.model.ChatMessage
@@ -44,33 +45,43 @@ fun AiAgentScreen() {
     val chatMessages = remember {
         mutableStateListOf(
             ChatMessage(
-                text = "¡Hola! Soy Nexus IA, tu mentor y copiloto predictivo. Analizo los precios en vivo, las tendencias de los últimos días y tu cartera para ayudarte a decidir cuándo y cómo invertir paso a paso. ¿Qué quieres analizar hoy?",
+                text = "¡Hola! Soy Nexus IA, tu estratega financiero y copiloto de inversión. Analizo en tiempo real el mercado, soportes, resistencias, RSI y el estado de tu cartera para decirte cuándo entrar, cuándo salir y proteger tu capital. ¿Qué analizamos hoy?",
                 isUser = false
             )
         )
     }
 
     val quickPrompts = listOf(
-        "¿Cuándo me conviene invertir?",
-        "Predicción de Bitcoin y ETH",
-        "Analiza mi cartera actual",
-        "¿Dónde invertir siendo novato?"
+        "¿Cuándo entrar o salir hoy?",
+        "Analiza mi cartera y riesgo",
+        "Predicción BTC, ETH y NVDA",
+        "Estoy nervioso por el mercado"
     )
 
     fun buildPortfolioSummary(): String {
         val cash = String.format(Locale.US, "%.2f", PortfolioRepository.cashBalance)
-        val assets = PortfolioRepository.assets
-        return if (assets.isEmpty()) {
-            "Efectivo disponible: $$cash USD. Actualmente no tiene activos comprados en cartera."
+        val nxtUnits = PortfolioRepository.getOwnedUnits(NxtConfig.TOKEN_SYMBOL)
+        val nxtFormatted = String.format(Locale.US, "%.2f", nxtUnits)
+        val vipStatus = if (PortfolioRepository.isVipActive) "Pase VIP ACTIVO" else "Cuenta Estándar"
+
+        val realFinancialAssets = PortfolioRepository.assets.filter {
+            !it.symbol.equals(NxtConfig.TOKEN_SYMBOL, ignoreCase = true) &&
+                    it.symbol != NxtConfig.VIP_BADGE_SYMBOL
+        }
+
+        val nxtInfo = "Recompensas NexusToken: $nxtFormatted NXT ($vipStatus)."
+
+        return if (realFinancialAssets.isEmpty()) {
+            "Efectivo disponible: $$cash USD. $nxtInfo Actualmente no tiene acciones, criptomonedas ni estrategias compradas en cartera."
         } else {
-            val detail = assets.joinToString(", ") {
+            val detail = realFinancialAssets.joinToString(", ") {
                 val pnlSign = if (it.profitLoss >= 0) "+" else ""
                 "${it.name} (${it.symbol}): ${String.format(Locale.US, "%.4f", it.amount)} unidades, " +
                         "precio de compra $${String.format(Locale.US, "%.2f", it.purchasePrice)}, " +
                         "precio actual $${String.format(Locale.US, "%.2f", it.currentPrice)}, " +
                         "resultado $pnlSign$${String.format(Locale.US, "%.2f", it.profitLoss)}"
             }
-            "Efectivo disponible: $$cash USD. Activos en cartera: $detail."
+            "Efectivo disponible: $$cash USD. $nxtInfo Activos invertidos en cartera: $detail."
         }
     }
 
@@ -139,7 +150,7 @@ fun AiAgentScreen() {
                                         .background(NexusGreen)
                                 )
                                 Text(
-                                    text = if (isTyping) "Analizando tendencias en vivo..." else "IA Predictiva • Datos en vivo",
+                                    text = if (isTyping) "Analizando mercado y cartera..." else "Estratega Cuantitativo • En vivo",
                                     fontSize = 12.sp,
                                     color = NexusGreen,
                                     fontWeight = FontWeight.Medium
@@ -223,7 +234,7 @@ fun AiAgentScreen() {
                     enabled = !isTyping,
                     placeholder = {
                         Text(
-                            text = "Pregunta cuándo invertir o pide una predicción...",
+                            text = "Consulta sobre bolsa, cripto o tu cartera...",
                             fontSize = 14.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -297,7 +308,7 @@ private fun TypingBubble() {
                     color = NexusGreen
                 )
                 Text(
-                    text = "Analizando mercado y proyectando escenarios...",
+                    text = "Evaluando indicadores técnicos y riesgo...",
                     fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

@@ -20,6 +20,8 @@ dependencyResolutionManagement {
         google()
         mavenCentral()
         maven("https://s01.oss.maven.org/content/repositories/releases/")
+        maven("https://oss.sonatype.org/content/repositories/releases/")
+        maven("https://jitpack.io")
     }
 }
 

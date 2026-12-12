@@ -30,10 +30,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.proyectonexustrade.blockchain.NxtConfig
 import com.example.proyectonexustrade.data.CopiedStrategy
 import com.example.proyectonexustrade.data.PortfolioRepository
 import com.example.proyectonexustrade.model.Asset
 import com.example.proyectonexustrade.ui.components.InputValidator
+import com.example.proyectonexustrade.ui.components.NxtWalletCard
 import com.example.proyectonexustrade.ui.theme.*
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -49,7 +51,14 @@ fun PortfolioScreen(
     val cashBalance = PortfolioRepository.cashBalance
     val allAssets = PortfolioRepository.assets
     val copiedStrategies = PortfolioRepository.copiedStrategies
-    val directAssets = allAssets.filter { !it.symbol.startsWith("COPY:") && !it.symbol.startsWith("PORT:") }
+
+    // Filtramos estrategias, NXT y VIP:NXT para que cada uno tenga su propia sección visual
+    val directAssets = allAssets.filter {
+        !it.symbol.startsWith("COPY:") &&
+                !it.symbol.startsWith("PORT:") &&
+                !it.symbol.equals(NxtConfig.TOKEN_SYMBOL, ignoreCase = true) &&
+                it.symbol != NxtConfig.VIP_BADGE_SYMBOL
+    }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -235,6 +244,11 @@ fun PortfolioScreen(
                         Text("Comprar o Vender Activos", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     }
                 }
+            }
+
+            // Tarjeta de Recompensas NXT (Canje por USD y Pase VIP)
+            item {
+                NxtWalletCard()
             }
 
             if (copiedStrategies.isNotEmpty()) {
