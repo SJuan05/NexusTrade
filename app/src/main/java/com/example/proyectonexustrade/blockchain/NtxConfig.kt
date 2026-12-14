@@ -3,10 +3,10 @@ package com.example.proyectonexustrade.blockchain
 object NxtConfig {
     const val TOKEN_NAME = "NexusToken"
     const val TOKEN_SYMBOL = "NXT"
-    const val DECIMALS = 18
+    const val DECIMALS = 18 // Cámbialo a 0 si en los detalles de tu token en MetaMask pone 0 decimales
 
-    // Pega aquí los 42 caracteres completos de tu contrato desplegado en Sepolia
-    const val CONTRACT_ADDRESS = "0xcDA3Ae545B42eC749bD200000000000000026918"
+    // Pega aquí los 42 caracteres de la "Dirección del contrato del token" que te sale en MetaMask
+    const val CONTRACT_ADDRESS = "0xcDA3Ae545B42eC749bD2e158314BcFA125426918"
     const val ETHERSCAN_CONTRACT_URL = "https://sepolia.etherscan.io/address/$CONTRACT_ADDRESS"
     const val SEPOLIA_RPC_URL = "https://ethereum-sepolia-rpc.publicnode.com"
 
