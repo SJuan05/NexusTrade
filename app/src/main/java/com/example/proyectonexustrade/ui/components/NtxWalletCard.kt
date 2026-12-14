@@ -9,6 +9,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CurrencyExchange
@@ -30,9 +31,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.proyectonexustrade.blockchain.NxtConfig
+import com.example.proyectonexustrade.blockchain.NxtRepository
 import com.example.proyectonexustrade.data.PortfolioRepository
 import com.example.proyectonexustrade.ui.theme.*
 import kotlinx.coroutines.launch
+import java.math.BigDecimal
 import java.util.Locale
 
 @Composable
@@ -50,9 +53,23 @@ fun NxtWalletCard(
     var showRedeemDialog by remember { mutableStateOf(false) }
     var showBuyNxtDialog by remember { mutableStateOf(false) }
     var showVipPerksDialog by remember { mutableStateOf(false) }
+    var showWalletDialog by remember { mutableStateOf(false) }
+
     var amountInput by remember { mutableStateOf("") }
+    var walletInput by remember { mutableStateOf("") }
+    var linkedWalletAddress by remember { mutableStateOf<String?>(null) }
+    var onChainBalance by remember { mutableStateOf<BigDecimal?>(null) }
     var feedbackMessage by remember { mutableStateOf<String?>(null) }
     var isProcessing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        val summary = NxtRepository.getNxtSummary()
+        linkedWalletAddress = summary.linkedWalletAddress
+        onChainBalance = summary.onChainNxtBalance
+        if (!summary.linkedWalletAddress.isNullOrBlank()) {
+            walletInput = summary.linkedWalletAddress
+        }
+    }
 
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -177,7 +194,7 @@ fun NxtWalletCard(
                     }
                 }
 
-                // Fila 1: Pasar NXT -> Efectivo USD (para retirar o invertir) y Comprar USD -> NXT
+                // Fila 1: Pasar NXT -> Efectivo USD y Comprar USD -> NXT
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -258,6 +275,36 @@ fun NxtWalletCard(
                             color = NexusGreen
                         )
                     }
+                }
+
+                // Fila 3: Vincular Wallet MetaMask (Ethereum Sepolia -> tabla user_wallets)
+                OutlinedButton(
+                    onClick = { showWalletDialog = true },
+                    enabled = !isProcessing,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, NexusBlue.copy(alpha = 0.55f))
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AccountBalanceWallet,
+                        contentDescription = null,
+                        tint = NexusBlue,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    val walletLabel = if (!linkedWalletAddress.isNullOrBlank()) {
+                        val shortAddr = "${linkedWalletAddress!!.take(6)}...${linkedWalletAddress!!.takeLast(4)}"
+                        val chainText = onChainBalance?.let { " • ${it.toPlainString()} NXT On-Chain" } ?: ""
+                        "MetaMask: $shortAddr$chainText"
+                    } else {
+                        "Vincular Wallet MetaMask (Sepolia)"
+                    }
+                    Text(
+                        text = walletLabel,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = NexusBlue
+                    )
                 }
 
                 feedbackMessage?.let { msg ->
@@ -347,7 +394,7 @@ fun NxtWalletCard(
         )
     }
 
-    // Diálogo 1: Convertir NXT -> Efectivo USD (para retirar en Fondos o invertir)
+    // Diálogo 1: Convertir NXT -> Efectivo USD
     if (showRedeemDialog) {
         val parsedNxt = amountInput.toDoubleOrNull() ?: 0.0
         val usdPreview = parsedNxt * currentRate
@@ -459,6 +506,76 @@ fun NxtWalletCard(
             },
             dismissButton = {
                 TextButton(onClick = { showBuyNxtDialog = false }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+
+    // Diálogo 3: Vincular dirección pública de MetaMask (Ethereum Sepolia)
+    if (showWalletDialog) {
+        AlertDialog(
+            onDismissRequest = { showWalletDialog = false },
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Default.AccountBalanceWallet, contentDescription = null, tint = NexusBlue)
+                    Text("Vincular Wallet MetaMask", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Introduce tu dirección pública de Ethereum Sepolia (0x...) para sincronizarla con tu perfil y consultar tu saldo ERC-20 en tiempo real:",
+                        fontSize = 12.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = walletInput,
+                        onValueChange = { walletInput = it },
+                        label = { Text("Dirección 0x... (42 caracteres)") },
+                        placeholder = { Text("0x...") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (!linkedWalletAddress.isNullOrBlank()) {
+                        Text(
+                            text = "Saldo On-Chain verificado: ${onChainBalance?.toPlainString() ?: "0"} NXT",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = NexusGreen
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        scope.launch {
+                            isProcessing = true
+                            showWalletDialog = false
+                            NxtRepository.linkAndVerifyMetaMask(walletInput)
+                                .onSuccess { balance ->
+                                    linkedWalletAddress = walletInput.trim()
+                                    onChainBalance = balance
+                                    feedbackMessage = "Wallet vinculada en Supabase • Saldo Sepolia: ${balance.toPlainString()} NXT"
+                                }
+                                .onFailure { err ->
+                                    feedbackMessage = err.message
+                                }
+                            isProcessing = false
+                        }
+                    },
+                    enabled = walletInput.trim().startsWith("0x") && walletInput.trim().length == 42,
+                    colors = ButtonDefaults.buttonColors(containerColor = NexusBlue, contentColor = Color.White)
+                ) {
+                    Text("Guardar y Verificar", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showWalletDialog = false }) {
                     Text("Cancelar")
                 }
             }

@@ -8,7 +8,7 @@ object NxtConfig {
     // Pega aquí los 42 caracteres completos de tu contrato desplegado en Sepolia
     const val CONTRACT_ADDRESS = "0xcDA3Ae545B42eC749bD200000000000000026918"
     const val ETHERSCAN_CONTRACT_URL = "https://sepolia.etherscan.io/address/$CONTRACT_ADDRESS"
-    const val SEPOLIA_RPC_URL = "https://rpc.ankr.com/eth_sepolia"
+    const val SEPOLIA_RPC_URL = "https://ethereum-sepolia-rpc.publicnode.com"
 
     // Economía proporcional al volumen operado
     const val USD_VOLUME_PER_NXT = 100.0        // Cada $100 USD operados = 1 NXT
