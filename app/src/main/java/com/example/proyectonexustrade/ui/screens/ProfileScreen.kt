@@ -280,6 +280,28 @@ fun ProfileScreen(userEmail: String, onLogout: () -> Unit) {
                     }
                 }
 
+                Spacer(modifier = Modifier.height(4.dp))
+                Text("APARIENCIA", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, color = NexusTextSecondary)
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, NexusOutline.copy(alpha = 0.7f)),
+                    colors = CardDefaults.cardColors(containerColor = NexusSurface)
+                ) {
+                    Column {
+                        val isDark = ThemeManager.isDarkMode
+                        SettingsRow(
+                            icon = Icons.Default.DarkMode,
+                            title = "Modo Oscuro",
+                            subtitle = if (isDark) "Tema oscuro activo" else "Modo claro activo",
+                            isToggle = true,
+                            checked = isDark,
+                            onCheckedChange = { ThemeManager.isDarkMode = it }
+                        )
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(6.dp))
 
                 Button(

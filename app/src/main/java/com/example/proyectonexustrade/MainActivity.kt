@@ -20,6 +20,7 @@ import com.example.proyectonexustrade.ui.components.BottomNavBar
 import com.example.proyectonexustrade.ui.navigation.Screen
 import com.example.proyectonexustrade.ui.screens.*
 import com.example.proyectonexustrade.ui.theme.ProyectoNexusTradeTheme
+import com.example.proyectonexustrade.ui.theme.ThemeManager
 
 private enum class SessionState {
     AUTH, KYC, MAIN
@@ -30,7 +31,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            ProyectoNexusTradeTheme {
+            val isDark by remember { derivedStateOf { ThemeManager.isDarkMode } }
+            ProyectoNexusTradeTheme(darkTheme = isDark) {
                 var sessionState by remember { mutableStateOf(SessionState.AUTH) }
                 var userEmail by remember { mutableStateOf("") }
 
